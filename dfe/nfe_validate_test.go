@@ -66,6 +66,7 @@ func TestValidateRules(t *testing.T) {
 		{"CFOP", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "6102" }, "item 1: CFOP 6102 é interestadual"},
 		{"TransportModeMissing", func(n *NoteInput, e *Emitter) { n.Transport.Mode = nil }, "transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)"},
 		{"TransportModeInvalid", func(n *NoteInput, e *Emitter) { five := 5; n.Transport.Mode = &five }, "transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)"},
+		{"PriceZero", func(n *NoteInput, e *Emitter) { n.Items[1].UnitPrice = Decimal{} }, "item 2: preço precisa ser maior que zero"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {

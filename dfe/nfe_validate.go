@@ -89,6 +89,9 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 	default:
 		add("item %d: CFOP %s inválido", num, it.CFOP)
 	}
+	if it.UnitPrice.isZero() {
+		add("item %d: preço precisa ser maior que zero", num)
+	}
 	if !slices.Contains(csosnOK, it.CSOSN) {
 		add("item %d: CSOSN %s ainda não suportado", num, it.CSOSN)
 	}

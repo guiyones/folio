@@ -32,6 +32,11 @@ func ParseDecimal(s string, maxScale uint8) (Decimal, error) {
 	return Decimal{units: units, scale: uint8(len(frac))}, nil
 }
 
+// isZero reports whether d is zero, whatever its scale.
+func (d Decimal) isZero() bool {
+	return d.units == 0
+}
+
 func allDigits(s string) bool {
 	if s == "" {
 		return false
