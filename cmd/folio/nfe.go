@@ -111,14 +111,24 @@ func nfe(_ context.Context, args []string, out io.Writer) error {
 	return nil
 }
 
-// readJSON reads the file at path into v.
+// readJSON reads the file at path into v. A field v does not have is an
+// error, so a misspelled key is not silently dropped, and so is anything
+// after the JSON object.
 func readJSON(path string, v any) error {
-	data, err := os.ReadFile(path)
+	name := filepath.Base(path)
+	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("lendo %s: %w", path, err)
+		return fmt.Errorf("lendo %s: %w", name, err)
 	}
-	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("lendo %s: %w", filepath.Base(path), err)
+	defer f.Close() // read-only: a close error loses nothing
+
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("lendo %s: %w", name, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("lendo %s: dados depois do objeto JSON", name)
 	}
 	return nil
 }

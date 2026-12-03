@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
 )
 
@@ -114,6 +117,37 @@ func TestNfeMontarWrongCertificate(t *testing.T) {
 
 	err := nfe(context.Background(), args, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "o emitente.json é de 11222333000181, mas o certificado é de 12345678000195") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestReadJSONRejects(t *testing.T) {
+	tests := []struct {
+		name, body, want string
+	}{
+		{"UnknownField", `{"nat_op":"Venda","natop":"x"}`, `lendo nota.json: json: unknown field "natop"`},
+		{"TrailingData", `{"nat_op":"Venda"} {"nat_op":"Outra"}`, "lendo nota.json: dados depois do objeto JSON"},
+		{"Malformed", `{"nat_op":`, "lendo nota.json: unexpected EOF"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "nota.json")
+			if err := os.WriteFile(path, []byte(tt.body), 0o600); err != nil {
+				t.Fatalf("writing note: %v", err)
+			}
+			var note dfe.NoteInput
+			err := readJSON(path, &note)
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadJSONMissingFile(t *testing.T) {
+	var note dfe.NoteInput
+	err := readJSON(filepath.Join(t.TempDir(), "nota.json"), &note)
+	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "lendo nota.json: ") {
 		t.Errorf("err = %v", err)
 	}
 }
