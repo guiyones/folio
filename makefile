@@ -1,4 +1,4 @@
-.PHONY: dev-up dev-down generate test lint
+.PHONY: dev-up dev-down generate test lint conferir-nfe
 
 # podman compose also works: make dev-up COMPOSE="podman compose"
 COMPOSE ?= docker compose
@@ -20,3 +20,10 @@ test: generate
 
 lint:
 	go vet ./...
+
+# make conferir-nfe XML=out/<chave>-assinada.xml
+# Confere o schema e a assinatura contra o certificado que está no próprio
+# XML; não confere a cadeia ICP-Brasil.
+conferir-nfe:
+	@test -n "$(XML)" || { echo "uso: make conferir-nfe XML=arquivo.xml"; exit 2; }
+	@zarf/scripts/conferir-nfe.sh "$(XML)"

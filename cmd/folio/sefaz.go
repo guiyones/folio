@@ -152,36 +152,14 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 	}
 }
 
-// emitterFile is the JSON of the emitter file. CRT, fantasy name and phone
-// are left for the owner to fill in. It matches dfe.Emitter, which replaces
-// it once that type exists.
-type emitterFile struct {
-	CNPJ    string         `json:"cnpj"`
-	Name    string         `json:"name"`
-	Fantasy string         `json:"fantasy"`
-	IE      string         `json:"ie"`
-	CRT     int            `json:"crt"`
-	Address emitterAddress `json:"address"`
-}
-
-type emitterAddress struct {
-	Street     string `json:"street"`
-	Number     string `json:"number"`
-	Complement string `json:"complement"`
-	District   string `json:"district"`
-	CityCode   int    `json:"city_code"`
-	CityName   string `json:"city_name"`
-	UF         string `json:"uf"`
-	CEP        string `json:"cep"`
-	Phone      string `json:"phone"`
-}
-
-func emitterFrom(c dfe.Cadastro, uf string) emitterFile {
-	return emitterFile{
+// emitterFrom fills what SEFAZ knows; CRT, fantasy name and phone are left
+// for the owner to fill in.
+func emitterFrom(c dfe.Cadastro, uf string) dfe.Emitter {
+	return dfe.Emitter{
 		CNPJ: c.CNPJ,
 		Name: c.Name,
 		IE:   c.IE,
-		Address: emitterAddress{
+		Address: dfe.Address{
 			Street: c.Street, Number: c.Number, Complement: c.Complement, District: c.District,
 			CityCode: c.CityCode, CityName: c.CityName, UF: uf, CEP: c.CEP,
 		},
@@ -190,7 +168,7 @@ func emitterFrom(c dfe.Cadastro, uf string) emitterFile {
 
 // writeEmitter saves e as JSON with 0600, refusing to replace a file that
 // is already there, since the owner may have filled in the empty fields.
-func writeEmitter(path string, e emitterFile) error {
+func writeEmitter(path string, e dfe.Emitter) error {
 	data, err := json.MarshalIndent(e, "", "  ")
 	if err != nil {
 		return fmt.Errorf("montando o JSON do emitente: %w", err)

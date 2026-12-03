@@ -17,6 +17,7 @@ modos:
   admin     cadastra clientes, chaves, contas e certificados
   consulta  consulta a SEFAZ uma vez, sem banco (prova de conceito)
   sefaz     status do serviço e consulta de cadastro na SEFAZ
+  nfe       monta e assina uma NF-e, sem enviar
 
 "folio <modo> -h" mostra as opções de cada modo.
 `
@@ -40,6 +41,8 @@ func main() {
 		err = consulta(ctx, os.Args[2:], os.Stdout)
 	case "sefaz":
 		err = sefaz(ctx, os.Args[2:], os.Stdout)
+	case "nfe":
+		err = nfe(ctx, os.Args[2:], os.Stdout)
 	case "-h", "--help", "help":
 		fmt.Fprint(os.Stdout, usage)
 		return
