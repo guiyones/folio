@@ -33,6 +33,34 @@ func pfxPassword() (string, error) {
 	return string(p), nil
 }
 
+// readPFX reads the certificate file at path and asks for its password
+// through pfxPassword.
+func readPFX(path string) ([]byte, string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("lendo o certificado: %w", err)
+	}
+	pass, err := pfxPassword()
+	if err != nil {
+		return nil, "", fmt.Errorf("senha do certificado: %w", err)
+	}
+	return data, pass, nil
+}
+
+// loadCert opens the A1 certificate at path with the password from
+// pfxPassword.
+func loadCert(path string) (*dfe.Certificate, error) {
+	data, pass, err := readPFX(path)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := dfe.LoadPFX(data, pass)
+	if err != nil {
+		return nil, fmt.Errorf("abrindo %s: %w", path, err)
+	}
+	return cert, nil
+}
+
 // sefazRoots returns the system roots plus the ICP-Brasil root, plus the PEM
 // file in FOLIO_SEFAZ_CA when the variable is set.
 func sefazRoots() (*x509.CertPool, error) {

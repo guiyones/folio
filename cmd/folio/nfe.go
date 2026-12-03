@@ -61,17 +61,9 @@ func nfe(_ context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	data, err := os.ReadFile(*pfxPath)
+	cert, err := loadCert(*pfxPath)
 	if err != nil {
-		return fmt.Errorf("lendo o certificado: %w", err)
-	}
-	pass, err := pfxPassword()
-	if err != nil {
-		return fmt.Errorf("senha do certificado: %w", err)
-	}
-	cert, err := dfe.LoadPFX(data, pass)
-	if err != nil {
-		return fmt.Errorf("abrindo %s: %w", *pfxPath, err)
+		return err
 	}
 	if time.Now().After(cert.NotAfter) {
 		return fmt.Errorf("certificado vencido em %s", cert.NotAfter.Local().Format("02/01/2006"))

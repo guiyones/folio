@@ -201,11 +201,7 @@ func certUpload(ctx context.Context, accounts *account.Store, accountID, pfxPath
 	if err != nil {
 		return err
 	}
-	data, err := os.ReadFile(pfxPath)
-	if err != nil {
-		return fmt.Errorf("lendo o certificado: %w", err)
-	}
-	pass, err := pfxPassword()
+	data, pass, err := readPFX(pfxPath)
 	if err != nil {
 		return err
 	}
