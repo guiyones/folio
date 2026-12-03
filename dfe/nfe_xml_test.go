@@ -217,6 +217,7 @@ func TestBuildTotals(t *testing.T) {
 func TestBuildCSOSN500AndPISNT(t *testing.T) {
 	is := exampleIssue(t, Homologation)
 	is.Note.Items[0].CSOSN = "500"
+	is.Note.Items[0].CEST = "0100100"
 	is.Note.Items[0].PISCST = "07"
 	is.Note.Items[0].COFINSCST = "07"
 
@@ -224,6 +225,7 @@ func TestBuildCSOSN500AndPISNT(t *testing.T) {
 	s := string(b.XML)
 	for _, want := range []string{
 		"<ICMSSN500><orig>0</orig><CSOSN>500</CSOSN></ICMSSN500>",
+		"<CEST>0100100</CEST>",
 		"<PISNT><CST>07</CST></PISNT>",
 		"<COFINSNT><CST>07</CST></COFINSNT>",
 		"<PISOutr><CST>99</CST><vBC>0.00</vBC><pPIS>0.0000</pPIS><vPIS>0.00</vPIS></PISOutr>",

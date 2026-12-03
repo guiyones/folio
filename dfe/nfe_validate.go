@@ -130,6 +130,12 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 		add("item %d: preço precisa ser maior que zero", num)
 	}
 	notNegative(fmt.Sprintf("item %d: ", num), it.DiscountCents, it.FreightCents, it.InsuranceCents, it.OtherCents, add)
+	switch {
+	case it.CEST != "" && (len(it.CEST) != 7 || !allDigits(it.CEST)):
+		add("item %d: CEST precisa ter 7 dígitos", num)
+	case it.CEST == "" && it.CSOSN == "500":
+		add("item %d: CSOSN 500 exige o CEST (7 dígitos)", num)
+	}
 	if !slices.Contains(csosnOK, it.CSOSN) {
 		add("item %d: CSOSN %s ainda não suportado", num, it.CSOSN)
 	}

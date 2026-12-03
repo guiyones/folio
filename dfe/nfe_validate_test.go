@@ -84,6 +84,9 @@ func TestValidateRules(t *testing.T) {
 		{"TotalOverflow", func(n *NoteInput, e *Emitter) {
 			n.Items[0].FreightCents, n.Items[1].FreightCents = math.MaxInt64, math.MaxInt64
 		}, "total da nota acima do limite"},
+		{"CSOSN500WithoutCEST", func(n *NoteInput, e *Emitter) { n.Items[1].CSOSN = "500" }, "item 2: CSOSN 500 exige o CEST (7 dígitos)"},
+		{"CESTLength", func(n *NoteInput, e *Emitter) { n.Items[0].CEST = "123456" }, "item 1: CEST precisa ter 7 dígitos"},
+		{"CESTDigits", func(n *NoteInput, e *Emitter) { n.Items[0].CEST = "12345a7" }, "item 1: CEST precisa ter 7 dígitos"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {
@@ -101,7 +104,8 @@ func TestValidateAccepted(t *testing.T) {
 		mod  func(n *NoteInput, e *Emitter)
 	}{
 		{"CRT4", func(n *NoteInput, e *Emitter) { e.CRT = 4 }},
-		{"CSOSN500", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "500" }},
+		{"CSOSN500", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN, n.Items[0].CEST = "500", "0100100" }},
+		{"CESTWithCSOSN102", func(n *NoteInput, e *Emitter) { n.Items[0].CEST = "0100100" }},
 		{"CSOSN400", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "400" }},
 		{"CST07", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "07", "07" }},
 		{"CST49", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "49", "49" }},
