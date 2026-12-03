@@ -101,9 +101,9 @@ O pedido de emissão leva:
 
 - **Natureza da operação** (`natOp`, por exemplo "Venda de mercadoria") e o indicador de presença.
 - **Destinatário:** CNPJ, nome, IE, endereço com código IBGE do município, e-mail opcional. Nesta parte, o destinatário é sempre uma empresa contribuinte (`indIEDest` 1) da mesma UF do emitente, e a operação não é para consumidor final (`indFinal` 0). Outro caso volta 422 dizendo que ainda não é suportado.
-- **Itens:** código, descrição, NCM, CFOP, unidade, quantidade, valor unitário, EAN opcional (padrão "SEM GTIN"), CEST opcional, desconto, frete e outras despesas por item ou no total. Para cada item, a tributação: a origem, o CSOSN e os CST de PIS e COFINS.
+- **Itens:** código, descrição, NCM, CFOP, unidade, quantidade, valor unitário (maior que zero; bonificação usa nota própria ou desconto), EAN opcional (padrão "SEM GTIN"), CEST (obrigatório com CSOSN 500, opcional nos demais), desconto, frete e outras despesas por item ou no total. Para cada item, a tributação: a origem, o CSOSN e os CST de PIS e COFINS.
 - **Totais de desconto, frete, seguro e outras despesas** que o folio rateia entre os itens, se vierem no total.
-- **Transporte:** modalidade do frete (`modFrete`) e, se houver, transportador e volumes.
+- **Transporte:** modalidade do frete (`modFrete`, obrigatória: 0, 1, 2, 3, 4 ou 9) e, se houver, transportador e volumes.
 - **Pagamento:** uma ou mais formas (`tPag`, valor, descrição quando `tPag` 99) e indicador à vista ou a prazo.
 - **Informações complementares** (`infCpl`), texto livre.
 - **Referência do cliente** (por exemplo, o id do pedido no beep), devolvida em toda resposta.
@@ -113,11 +113,11 @@ O pedido de emissão leva:
 O cliente decide a tributação de cada item, e o folio faz a conta. Nesta parte:
 
 - `vProd` de cada item = quantidade × valor unitário, arredondado em 2 casas, meio para cima.
-- Desconto, frete, seguro e outras despesas informados no total são rateados pelos itens na proporção do `vProd`. O último item recebe a diferença de centavos, para a soma bater exatamente.
+- Desconto, frete, seguro e outras despesas informados no total são rateados pelos itens na proporção do `vProd`. Cada item recebe a parte proporcional arredondada para baixo, e os centavos que sobram vão, um por item, para os itens com maior resto (empate pela ordem dos itens). Assim a soma bate exatamente e nenhum item recebe mais que a sua parte exata arredondada para cima.
 - Totais (`ICMSTot`): soma dos itens. Com CSOSN sem destaque, as bases e os valores de ICMS, ST, IPI, PIS e COFINS ficam zerados.
 - `vNF` = `vProd` − `vDesc` + `vST` + `vFrete` + `vSeg` + `vOutro` + `vII` + `vIPI` + `vIPIDevol`. Nesta parte, isso dá `vProd` − `vDesc` + `vFrete` + `vSeg` + `vOutro`.
 - O total dos pagamentos tem que fechar com o `vNF`. Se passar, o troco vai em `vTroco`. Se faltar, a nota é recusada na validação.
-- Valores em centavos (inteiros) por dentro, quantidades com até 4 casas e valor unitário com até 10, conforme o layout.
+- Valores em centavos (inteiros) por dentro, quantidade e valor unitário com até 4 casas (o layout aceita 10 no valor unitário, mas 4 bastam e evitam diferença de arredondamento).
 
 **CSOSN aceitos:** 102, 103, 300, 400 e 500. O 101 (com crédito de ICMS) fica de fora, porque exige alíquota e valor de crédito e o MEI não usa. Os outros, e qualquer CST do regime normal, voltam 422 dizendo que ainda não são suportados. **PIS e COFINS:** os CST sem valor (04 a 09, 49 e 99), com valores zerados. **CRT:** 1 (Simples) e 4 (MEI).
 
@@ -253,7 +253,7 @@ Cada etapa termina em algo que o dono do produto testa.
 - `Idempotency-Key` obrigatório.
 - PDF gerado sob demanda, sem guardar.
 - Validação de XSD só nos testes.
-- Rateio de desconto e frete proporcional ao `vProd`, com a sobra de centavos no último item.
+- Rateio de desconto e frete proporcional ao `vProd`, com a sobra de centavos pelo maior resto.
 - Limite de 10 tentativas ao longo de umas 2 horas antes de parar e avisar.
 - Responsável técnico vindo da configuração do folio.
 

@@ -56,3 +56,4 @@
 | 50 | spec | melhoria | M | Logo da empresa no DANFE. | aberto |
 | 51 | spec | melhoria | M | Webhook avisando o cliente quando a nota emitida muda de situação. | aberto |
 | 52 | revisão | melhoria | M | `dfe/cert.go:32`, `internal/account/store.go:18`, `dfe/cadastro.go` (e a validação de destinatário da emissão) só aceitam CNPJ de 14 dígitos. Desde jul/2026 a Receita emite CNPJ alfanumérico (12 posições [0-9A-Z] + 2 DV numéricos, DV com ASCII−48). Fazer numa vez só, antes de entrar cliente novo com CNPJ novo. | aberto |
+| 53 | construção | melhoria | P | `dfe/nfe_validate.go` não confere nome, endereço, `xProd` e `uCom` em branco; hoje isso só falha no XSD ou na SEFAZ. Acrescentar ao `Validate` com mensagem clara. | aberto |
