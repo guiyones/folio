@@ -108,3 +108,17 @@ func TestComputeNoPaymentKind90(t *testing.T) {
 		t.Fatalf("troco: %d", tot.ChangeCents)
 	}
 }
+
+func TestComputePaidCents(t *testing.T) {
+	n := NoteInput{
+		Items:    []Item{itemOf(t, "25.50")},
+		Payments: []Payment{{Kind: "01", AmountCents: 2000}, {Kind: "17", AmountCents: 1000}},
+	}
+	_, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tot.PaidCents != 3000 || tot.ChangeCents != 450 {
+		t.Fatalf("pago %d, troco %d; quer 3000 e 450", tot.PaidCents, tot.ChangeCents)
+	}
+}

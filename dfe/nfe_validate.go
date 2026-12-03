@@ -99,11 +99,8 @@ func validatePayments(pays []Payment, add func(string, ...any)) {
 		add("a nota precisa de pelo menos uma forma de pagamento")
 		return
 	}
-	for _, py := range pays {
-		if py.Kind == "90" && len(pays) > 1 {
-			add(`"90" (sem pagamento) não pode vir com outra forma`)
-			break
-		}
+	if len(pays) > 1 && noPayment(pays) {
+		add(`"90" (sem pagamento) não pode vir com outra forma`)
 	}
 	for _, py := range pays {
 		if py.Kind == "99" && strings.TrimSpace(py.Description) == "" {
@@ -132,12 +129,8 @@ func validateTotals(n NoteInput, add func(string, ...any)) {
 	if len(n.Payments) == 0 || noPayment(n.Payments) {
 		return
 	}
-	var paid int64
-	for _, py := range n.Payments {
-		paid += py.AmountCents
-	}
-	if paid < tot.NFCents {
-		add("pagamentos (R$ %s) menores que o total da nota (R$ %s)", FormatCents(paid), FormatCents(tot.NFCents))
+	if tot.PaidCents < tot.NFCents {
+		add("pagamentos (R$ %s) menores que o total da nota (R$ %s)", FormatCents(tot.PaidCents), FormatCents(tot.NFCents))
 	}
 }
 

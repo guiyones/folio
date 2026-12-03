@@ -3,6 +3,7 @@ package dfe
 import (
 	"fmt"
 	"math/big"
+	"slices"
 )
 
 // ItemValues is the money of one item, in cents, after the totals-level
@@ -11,10 +12,11 @@ type ItemValues struct {
 	ProdCents, DiscountCents, FreightCents, InsuranceCents, OtherCents int64
 }
 
-// Totals is the sum of the items plus the total of the note (vNF) and the
-// change owed to the buyer.
+// Totals is the sum of the items plus the total of the note (vNF), the sum
+// of the payments and the change owed to the buyer.
 type Totals struct {
-	ProdCents, DiscountCents, FreightCents, InsuranceCents, OtherCents, NFCents, ChangeCents int64
+	ProdCents, DiscountCents, FreightCents, InsuranceCents, OtherCents, NFCents int64
+	PaidCents, ChangeCents                                                      int64
 }
 
 // Compute spreads the note's discount, freight, insurance and other expenses
@@ -52,26 +54,18 @@ func Compute(n NoteInput) ([]ItemValues, Totals, error) {
 	}
 	t.NFCents = t.ProdCents - t.DiscountCents + t.FreightCents + t.InsuranceCents + t.OtherCents
 
-	var paid int64
 	for _, py := range n.Payments {
-		if py.Kind != "90" {
-			paid += py.AmountCents
-		}
+		t.PaidCents += py.AmountCents
 	}
-	if paid > t.NFCents && !noPayment(n.Payments) {
-		t.ChangeCents = paid - t.NFCents
+	if t.PaidCents > t.NFCents && !noPayment(n.Payments) {
+		t.ChangeCents = t.PaidCents - t.NFCents
 	}
 	return vals, t, nil
 }
 
 // noPayment reports whether the note is marked "sem pagamento" (tPag 90).
 func noPayment(pays []Payment) bool {
-	for _, py := range pays {
-		if py.Kind == "90" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(pays, func(py Payment) bool { return py.Kind == "90" })
 }
 
 // spread adds total to the items in proportion to their ProdCents: floor for
