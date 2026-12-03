@@ -3,7 +3,6 @@ package dfe
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -60,7 +59,7 @@ func (c *Client) ConsultaCadastro(ctx context.Context, cnpj string) (CadastroRes
 				Nro     string `xml:"nro"`
 				XCpl    string `xml:"xCpl"`
 				XBairro string `xml:"xBairro"`
-				CMun    string `xml:"cMun"`
+				CMun    int    `xml:"cMun"`
 				XMun    string `xml:"xMun"`
 				CEP     string `xml:"CEP"`
 			} `xml:"ender"`
@@ -88,13 +87,7 @@ func (c *Client) ConsultaCadastro(ctx context.Context, cnpj string) (CadastroRes
 			District:   strings.TrimSpace(i.Ender.XBairro),
 			CityName:   strings.TrimSpace(i.Ender.XMun),
 			CEP:        strings.TrimSpace(i.Ender.CEP),
-		}
-		if s := strings.TrimSpace(i.Ender.CMun); s != "" {
-			n, err := strconv.Atoi(s)
-			if err != nil {
-				return CadastroResult{}, fmt.Errorf("cMun %q: %w", s, err)
-			}
-			cad.CityCode = n
+			CityCode:   i.Ender.CMun,
 		}
 		r.Found = append(r.Found, cad)
 	}

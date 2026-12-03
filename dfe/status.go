@@ -3,7 +3,6 @@ package dfe
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -38,7 +37,7 @@ func (c *Client) StatusServico(ctx context.Context) (StatusResult, error) {
 		CStat    string `xml:"cStat"`
 		XMotivo  string `xml:"xMotivo"`
 		DhRecbto string `xml:"dhRecbto"`
-		TMed     string `xml:"tMed"`
+		TMed     int    `xml:"tMed"`
 	}
 	found, err := decodeFirst(data, "retConsStatServ", &ret)
 	if err != nil {
@@ -48,20 +47,13 @@ func (c *Client) StatusServico(ctx context.Context) (StatusResult, error) {
 		return StatusResult{}, fmt.Errorf("a resposta não tem retConsStatServ")
 	}
 
-	r := StatusResult{CStat: strings.TrimSpace(ret.CStat), Motivo: strings.TrimSpace(ret.XMotivo)}
+	r := StatusResult{CStat: strings.TrimSpace(ret.CStat), Motivo: strings.TrimSpace(ret.XMotivo), AvgSeconds: ret.TMed}
 	if s := strings.TrimSpace(ret.DhRecbto); s != "" {
 		at, err := time.Parse(time.RFC3339, s)
 		if err != nil {
 			return StatusResult{}, fmt.Errorf("dhRecbto %q: %w", s, err)
 		}
 		r.At = at
-	}
-	if s := strings.TrimSpace(ret.TMed); s != "" {
-		n, err := strconv.Atoi(s)
-		if err != nil {
-			return StatusResult{}, fmt.Errorf("tMed %q: %w", s, err)
-		}
-		r.AvgSeconds = n
 	}
 	return r, nil
 }
