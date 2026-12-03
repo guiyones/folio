@@ -73,6 +73,9 @@ func nfe(_ context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("abrindo %s: %w", *pfxPath, err)
 	}
+	if time.Now().After(cert.NotAfter) {
+		return fmt.Errorf("certificado vencido em %s", cert.NotAfter.Local().Format("02/01/2006"))
+	}
 	if emitter.CNPJ != cert.CNPJ {
 		return fmt.Errorf("o %s é de %s, mas o certificado é de %s", filepath.Base(*emitPath), emitter.CNPJ, cert.CNPJ)
 	}

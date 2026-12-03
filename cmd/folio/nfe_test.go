@@ -151,3 +151,23 @@ func TestReadJSONMissingFile(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestNfeMontarExpiredCertificate(t *testing.T) {
+	setRespTec(t)
+	args, outDir := nfeArgs(t, "../../docs/exemplos/nota.json")
+	expired := time.Now().AddDate(0, 0, -3)
+	pfx, pass := dfetest.NewCert(t, "11222333000181", expired)
+	t.Setenv("FOLIO_PFX_PASSWORD", pass)
+	if err := os.WriteFile(args[2], pfx, 0o600); err != nil {
+		t.Fatalf("writing pfx: %v", err)
+	}
+
+	err := nfe(context.Background(), args, &bytes.Buffer{})
+	want := "certificado vencido em " + expired.Format("02/01/2006")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+	if files, _ := filepath.Glob(filepath.Join(outDir, "*")); len(files) != 0 { // a missing folder just means nothing was written
+		t.Errorf("files written: %v", files)
+	}
+}
