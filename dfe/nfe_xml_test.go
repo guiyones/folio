@@ -1,0 +1,269 @@
+// Schemas in testdata/schemas come from the official package
+// PL_010h_v1.03 (Schemas XML NF-e - Pacote de Liberação nº 010h v.1.03,
+// NT 2026.006 v.1.00, NT 2026.008 v.1.01 e NT 2026.005 v.1.00), published
+// on 13/11/2026 at the Portal da NF-e (Documentos > Esquemas XML), downloaded
+// on 03/12/2026. Its IBS/CBS groups are optional; folio does not send them.
+
+package dfe
+
+import (
+	"bytes"
+	"encoding/pem"
+	"encoding/xml"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/guiyones/folio/dfe/dfetest"
+)
+
+const schemaNFe = "testdata/schemas/nfe_v4.00.xsd"
+
+// exampleIssue is docs/exemplos/nota.json issued by docs/exemplos/emitente.json.
+func exampleIssue(t *testing.T, env Env) Issue {
+	t.Helper()
+	n, e := loadExample(t)
+	return Issue{
+		Env:     env,
+		Emitter: e,
+		Serie:   1,
+		Numero:  123,
+		CNF:     12345678,
+		At:      time.Date(2026, 12, 3, 13, 30, 0, 0, time.UTC),
+		Note:    n,
+		RespTec: RespTec{CNPJ: "11222333000181", Contact: "Fulano de Tal", Email: "suporte@example.com", Phone: "41999990000"},
+	}
+}
+
+func testCert(t *testing.T, cnpj string) *Certificate {
+	t.Helper()
+	pfx, pass := dfetest.NewCert(t, cnpj, time.Now().AddDate(1, 0, 0))
+	c, err := LoadPFX(pfx, pass)
+	if err != nil {
+		t.Fatalf("load pfx: %v", err)
+	}
+	return c
+}
+
+func buildSigned(t *testing.T, is Issue) (Built, []byte, *Certificate) {
+	t.Helper()
+	b, err := Build(is)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	cert := testCert(t, is.Emitter.CNPJ)
+	signed, err := SignNFe(b, cert)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	return b, signed, cert
+}
+
+// checkXSD runs xmllint with the official schema over doc.
+func checkXSD(t *testing.T, doc []byte) {
+	t.Helper()
+	xmllint, err := exec.LookPath("xmllint")
+	if err != nil {
+		t.Skip("xmllint não instalado")
+	}
+	cmd := exec.Command(xmllint, "--noout", "--schema", schemaNFe, "-")
+	cmd.Stdin = bytes.NewReader(doc)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("xmllint refused the NF-e: %v\n%s\n%s", err, out, doc)
+	}
+}
+
+// parsedNFe holds the parts of the XML the tests look at.
+type parsedNFe struct {
+	Inf struct {
+		ID  string `xml:"Id,attr"`
+		Ide struct {
+			CDV         string `xml:"cDV"`
+			IndIntermed string `xml:"indIntermed"`
+		} `xml:"ide"`
+		Dest struct {
+			XNome string `xml:"xNome"`
+		} `xml:"dest"`
+		Det []struct {
+			Prod struct {
+				VDesc string `xml:"vDesc"`
+			} `xml:"prod"`
+		} `xml:"det"`
+		Total struct {
+			ICMSTot struct {
+				VDesc string `xml:"vDesc"`
+				VNF   string `xml:"vNF"`
+			} `xml:"ICMSTot"`
+		} `xml:"total"`
+		Pag struct {
+			VTroco string `xml:"vTroco"`
+		} `xml:"pag"`
+	} `xml:"infNFe"`
+}
+
+func parseNFe(t *testing.T, doc []byte) parsedNFe {
+	t.Helper()
+	var p parsedNFe
+	if err := xml.Unmarshal(doc, &p); err != nil {
+		t.Fatalf("parsing the NF-e: %v", err)
+	}
+	return p
+}
+
+// cents reads "12.34" as 1234; empty is 0.
+func cents(t *testing.T, s string) int64 {
+	t.Helper()
+	if s == "" {
+		return 0
+	}
+	v, err := strconv.ParseInt(strings.Replace(s, ".", "", 1), 10, 64)
+	if err != nil || !strings.Contains(s, ".") {
+		t.Fatalf("amount %q is not like 12.34: %v", s, err)
+	}
+	return v
+}
+
+func TestBuildPassesXSD(t *testing.T) {
+	_, signed, _ := buildSigned(t, exampleIssue(t, Homologation))
+	checkXSD(t, signed)
+}
+
+func TestBuildSignatureXmlsec(t *testing.T) {
+	xmlsec, err := exec.LookPath("xmlsec1")
+	if err != nil {
+		t.Skip("xmlsec1 não instalado")
+	}
+	_, signed, cert := buildSigned(t, exampleIssue(t, Homologation))
+
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "nfe.xml")
+	certFile := filepath.Join(dir, "cert.pem")
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw}), 0o600); err != nil {
+		t.Fatalf("writing cert: %v", err)
+	}
+	verify := func(data []byte) ([]byte, error) {
+		if err := os.WriteFile(doc, data, 0o600); err != nil {
+			t.Fatalf("writing doc: %v", err)
+		}
+		return exec.Command(xmlsec, "--verify",
+			"--id-attr:Id", "http://www.portalfiscal.inf.br/nfe:infNFe",
+			"--trusted-pem", certFile, doc).CombinedOutput()
+	}
+
+	if out, err := verify(signed); err != nil {
+		t.Fatalf("xmlsec1 refused the signature: %v\n%s", err, out)
+	}
+	tampered := bytes.Replace(signed, []byte("<tpAmb>2</tpAmb>"), []byte("<tpAmb>1</tpAmb>"), 1)
+	if bytes.Equal(tampered, signed) {
+		t.Fatal("no <tpAmb>2</tpAmb> to tamper with")
+	}
+	if _, err := verify(tampered); err == nil {
+		t.Error("xmlsec1 accepted a changed infNFe")
+	}
+}
+
+func TestBuildHomologacaoName(t *testing.T) {
+	for _, tc := range []struct {
+		env  Env
+		want string
+	}{
+		{Homologation, "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL"},
+		{Production, "Mercado Modelo Ltda"},
+	} {
+		b, err := Build(exampleIssue(t, tc.env))
+		if err != nil {
+			t.Fatalf("build: %v", err)
+		}
+		if got := parseNFe(t, b.XML).Inf.Dest.XNome; got != tc.want {
+			t.Errorf("env %d: dest xNome = %q, want %q", tc.env, got, tc.want)
+		}
+	}
+}
+
+func TestBuildTotals(t *testing.T) {
+	is := exampleIssue(t, Homologation)
+	is.Note.Presence = 9
+	is.Note.DiscountCents = 100
+	is.Note.Items[1].DiscountCents = 50
+	is.Note.Payments[0].AmountCents = 5000 // pays more: change is owed
+
+	b, signed, _ := buildSigned(t, is)
+	p := parseNFe(t, b.XML)
+
+	if got, want := p.Inf.Total.ICMSTot.VNF, FormatCents(b.Totals.NFCents); got != want {
+		t.Errorf("vNF = %s, want %s", got, want)
+	}
+	var sum int64
+	for _, d := range p.Inf.Det {
+		sum += cents(t, d.Prod.VDesc)
+	}
+	if total := cents(t, p.Inf.Total.ICMSTot.VDesc); sum != total || total != 150 {
+		t.Errorf("item vDesc sum to %d, total vDesc is %d, want 150", sum, total)
+	}
+	if got, want := p.Inf.Pag.VTroco, FormatCents(b.Totals.ChangeCents); got != want || b.Totals.ChangeCents == 0 {
+		t.Errorf("vTroco = %q, want %q (non-zero)", got, want)
+	}
+	if p.Inf.Ide.IndIntermed != "0" {
+		t.Errorf("indIntermed = %q, want 0 for indPres 9", p.Inf.Ide.IndIntermed)
+	}
+	checkXSD(t, signed)
+}
+
+func TestBuildCSOSN500AndPISNT(t *testing.T) {
+	is := exampleIssue(t, Homologation)
+	is.Note.Items[0].CSOSN = "500"
+	is.Note.Items[0].PISCST = "07"
+	is.Note.Items[0].COFINSCST = "07"
+
+	b, signed, _ := buildSigned(t, is)
+	s := string(b.XML)
+	for _, want := range []string{
+		"<ICMSSN500><orig>0</orig><CSOSN>500</CSOSN></ICMSSN500>",
+		"<PISNT><CST>07</CST></PISNT>",
+		"<COFINSNT><CST>07</CST></COFINSNT>",
+		"<PISOutr><CST>99</CST><vBC>0.00</vBC><pPIS>0.0000</pPIS><vPIS>0.00</vPIS></PISOutr>",
+		"<ICMSSN102><orig>0</orig><CSOSN>102</CSOSN></ICMSSN102>",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("XML lacks %s", want)
+		}
+	}
+	checkXSD(t, signed)
+}
+
+func TestBuildKeyMatchesId(t *testing.T) {
+	b, err := Build(exampleIssue(t, Homologation))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if len(b.Key) != 44 {
+		t.Fatalf("key %q does not have 44 digits", b.Key)
+	}
+	p := parseNFe(t, b.XML)
+	if p.Inf.ID != "NFe"+b.Key {
+		t.Errorf("Id = %q, want NFe%s", p.Inf.ID, b.Key)
+	}
+	if p.Inf.Ide.CDV != b.Key[43:] {
+		t.Errorf("cDV = %q, want %q", p.Inf.Ide.CDV, b.Key[43:])
+	}
+	if !strings.HasPrefix(string(b.XML), `<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe versao="4.00" Id="NFe`+b.Key+`">`) {
+		t.Errorf("XML does not start with NFe/infNFe: %.120s", b.XML)
+	}
+}
+
+func TestBuildRejectsInvalid(t *testing.T) {
+	is := exampleIssue(t, Homologation)
+	is.Note.Items[0].CSOSN = "101"
+
+	_, err := Build(is)
+	var p Problems
+	if !errors.As(err, &p) {
+		t.Fatalf("err = %v, want Problems", err)
+	}
+	wantProblem(t, p, "CSOSN 101")
+}
