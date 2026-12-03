@@ -9,7 +9,11 @@ import (
 	"time"
 )
 
-// Endpoints are the SEFAZ web service addresses a Client calls.
+// Endpoints are the Ambiente Nacional addresses a Client calls:
+// NFeDistribuicaoDFe and the RecepcaoEvento of the events the recipient
+// sends, such as the Ciência. The services about the emitter's own notes
+// (authorization, status, cancellation, cadastro) go to the SEFAZ of the
+// emitter's state, in Authorizer.
 type Endpoints struct {
 	DistDFe        string
 	RecepcaoEvento string
@@ -87,6 +91,10 @@ func NewClient(cert *Certificate, env Env, opts ...Option) (*Client, error) {
 	o := options{timeout: DefaultTimeout}
 	for _, opt := range opts {
 		opt(&o)
+	}
+
+	if o.auth != nil && o.auth.Env != env {
+		return nil, fmt.Errorf("o autorizador é de %s e o cliente de %s", envName(o.auth.Env), envName(env))
 	}
 
 	endpoints := DefaultEndpoints(env)

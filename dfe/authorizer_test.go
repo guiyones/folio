@@ -21,14 +21,14 @@ func TestAuthorizerForPR(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hom: %v", err)
 	}
-	if hom.Autorizacao != "https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4" || hom.UF != 41 {
+	if hom.Autorizacao != "https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4" || hom.UF != 41 || hom.Env != dfe.Homologation {
 		t.Errorf("hom = %+v", hom)
 	}
 	prod, err := dfe.AuthorizerFor(41, dfe.Production)
 	if err != nil {
 		t.Fatalf("prod: %v", err)
 	}
-	if prod.Autorizacao != "https://nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4" {
+	if prod.Autorizacao != "https://nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4" || prod.Env != dfe.Production {
 		t.Errorf("prod = %+v", prod)
 	}
 	for got, suffix := range map[string]string{
@@ -45,6 +45,23 @@ func TestAuthorizerForPR(t *testing.T) {
 func TestAuthorizerForOtherUF(t *testing.T) {
 	if _, err := dfe.AuthorizerFor(35, dfe.Homologation); !errors.Is(err, dfe.ErrUFNotSupported) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestNewClientAuthorizerEnvMismatch(t *testing.T) {
+	pfx, pass := dfetest.NewCert(t, cnpj, time.Now().AddDate(1, 0, 0))
+	cert, err := dfe.LoadPFX(pfx, pass)
+	if err != nil {
+		t.Fatalf("load pfx: %v", err)
+	}
+	prod, err := dfe.AuthorizerFor(41, dfe.Production)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = dfe.NewClient(cert, dfe.Homologation, dfe.WithAuthorizer(prod))
+	if want := "o autorizador é de produção e o cliente de homologação"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
 	}
 }
 
