@@ -146,3 +146,77 @@ func TestSefazNoPfx(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// infCad returns one registration of testCNPJ with ie and cSit, for cadXML.
+func infCad(ie, cSit string) string {
+	return `<infCad><IE>` + ie + `</IE><CNPJ>` + testCNPJ + `</CNPJ><UF>PR</UF><cSit>` + cSit + `</cSit>` +
+		`<xNome>EMPRESA TESTE LTDA</xNome><ender><xLgr>RUA DAS FLORES</xLgr><nro>100</nro>` +
+		`<xBairro>CENTRO</xBairro><cMun>4106902</cMun><xMun>CURITIBA</xMun><CEP>80010000</CEP></ender></infCad>`
+}
+
+// cadXML wraps the registrations in a CadConsultaCadastro answer.
+func cadXML(infCads ...string) string {
+	return `<nfeResultMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/CadConsultaCadastro4">` +
+		`<retConsCad xmlns="http://www.portalfiscal.inf.br/nfe" versao="2.00"><infCons><verAplic>PR</verAplic><cStat>111</cStat>` +
+		`<xMotivo>Consulta cadastro com ocorrencias</xMotivo><UF>PR</UF><CNPJ>` + testCNPJ + `</CNPJ>` +
+		strings.Join(infCads, "") + `</infCons></retConsCad></nfeResultMsg>`
+}
+
+func TestSefazCadastroEmitenteNeedsOneEnabledIE(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		wantErr string
+		wantIE  string
+	}{
+		{
+			name:    "none-enabled",
+			body:    cadXML(infCad("1111111111", "0")),
+			wantErr: "nenhuma IE habilitada; o emitente.json não foi gravado",
+		},
+		{
+			name:    "two-enabled",
+			body:    cadXML(infCad("1111111111", "1"), infCad("2222222222", "1")),
+			wantErr: "2 IEs habilitadas (1111111111, 2222222222); o emitente.json não foi gravado",
+		},
+		{
+			name:   "one-enabled-among-others",
+			body:   cadXML(infCad("1111111111", "0"), infCad("2222222222", "1")),
+			wantIE: "2222222222",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pfx := fakeSefaz(t, tt.body)
+			file := filepath.Join(t.TempDir(), "emitente.json")
+
+			var out bytes.Buffer
+			err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out)
+			if !strings.Contains(out.String(), "IE 1111111111") {
+				t.Errorf("out = %q, want the registrations printed", out.String())
+			}
+
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Errorf("err = %v, want %q", err, tt.wantErr)
+				}
+				if _, err := os.Stat(file); err == nil {
+					t.Error("emitente file written")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("sefaz cadastro: %v", err)
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := `"ie": "` + tt.wantIE + `"`; !strings.Contains(string(data), want) {
+				t.Errorf("file = %s, want it to contain %q", data, want)
+			}
+		})
+	}
+}

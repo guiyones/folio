@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/guiyones/folio/dfe"
 )
@@ -124,7 +125,24 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 		return nil
 	}
 
-	return writeEmitter(emitFile, emitterFrom(r.Found[0], uf))
+	var enabled []dfe.Cadastro
+	for _, c := range r.Found {
+		if c.Situation == "1" {
+			enabled = append(enabled, c)
+		}
+	}
+	switch len(enabled) {
+	case 0:
+		return errors.New("nenhuma IE habilitada; o emitente.json não foi gravado")
+	case 1:
+		return writeEmitter(emitFile, emitterFrom(enabled[0], uf))
+	default:
+		ies := make([]string, len(enabled))
+		for i, c := range enabled {
+			ies[i] = c.IE
+		}
+		return fmt.Errorf("%d IEs habilitadas (%s); o emitente.json não foi gravado", len(enabled), strings.Join(ies, ", "))
+	}
 }
 
 // emitterFile is the JSON of the emitter file. CRT, fantasy name and phone
