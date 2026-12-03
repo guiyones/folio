@@ -29,6 +29,9 @@ type Built struct {
 // 4.00, without the signature. A note with problems returns them as a
 // Problems error. The XML carries the free text as cleanText leaves it.
 func Build(is Issue) (Built, error) {
+	if is.Env != Production && is.Env != Homologation {
+		return Built{}, fmt.Errorf("ambiente %d inválido", is.Env)
+	}
 	is.Note, is.Emitter, is.RespTec = is.Note.clean(), is.Emitter.clean(), is.RespTec.clean()
 	if p := Validate(is.Note, is.Emitter); p != nil {
 		return Built{}, fmt.Errorf("nota com problemas: %w", p)

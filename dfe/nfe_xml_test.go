@@ -293,3 +293,12 @@ func TestBuildRejectsUnknownUF(t *testing.T) {
 		t.Errorf("err = %v, want UF \"XX\" do emitente inválida", err)
 	}
 }
+
+func TestBuildRejectsUnknownEnv(t *testing.T) {
+	for _, env := range []Env{0, 3} {
+		_, err := Build(exampleIssue(t, env))
+		if err == nil || !strings.Contains(err.Error(), "ambiente "+strconv.Itoa(int(env))+" inválido") {
+			t.Errorf("env %d: err = %v, want ambiente %d inválido", env, err, env)
+		}
+	}
+}
