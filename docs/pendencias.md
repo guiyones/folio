@@ -45,3 +45,13 @@
 | 39 | revisão | bug | M | `internal/httpapi` Upload com corpo acima de 2 MB (ex.: pfx grande) responde 401 "security requirements failed: reading failed: http: request body too large", porque o validador OpenAPI lê o corpo antes do handler. Deveria ser 413. | feito |
 | 40 | revisão | melhoria | P | `internal/httpapi/httpapi_test.go:143` `defer resp.Body.Close()` sem comentário do porquê. | feito |
 | 41 | construção | ajuste | P | `cmd/folio/admin.go:111` A saída do key-create mostra a chave e o prefixo quase juntos; no primeiro uso real a chave foi copiada errada duas vezes (com texto a mais, depois só o prefixo). Rotular a linha ("chave: fk_...") ou deixar o prefixo bem separado | aberto |
+| 42 | spec | melhoria | M | Carta de correção (CC-e) na emissão. Ficou fora da Parte 3: na loja nunca foi usada. | aberto |
+| 43 | spec | melhoria | M | Inutilização de numeração. Ficou fora da Parte 3: a numeração sem buracos torna isso raro. | aberto |
+| 44 | spec | melhoria | M | Contingência da emissão (SVC, EPEC, FS-DA). | aberto |
+| 45 | spec | melhoria | M | NFC-e (modelo 65). | aberto |
+| 46 | spec | melhoria | M | Enviar a NF-e por e-mail ao destinatário. | aberto |
+| 47 | spec | melhoria | M | Tributação do regime normal na emissão (ICMS destacado, ST, IPI, PIS/COFINS com alíquota, DIFAL, IBS/CBS), que o Cadim vai precisar conforme o regime do Leandro. Também o CSOSN 101. | aberto |
+| 48 | spec | melhoria | M | Venda para consumidor final (indFinal 1) com o valor aproximado dos tributos da Lei 12.741, e venda interestadual. | aberto |
+| 49 | spec | melhoria | M | Fatura e duplicatas (grupo cobr) na NF-e e no DANFE. | aberto |
+| 50 | spec | melhoria | M | Logo da empresa no DANFE. | aberto |
+| 51 | spec | melhoria | M | Webhook avisando o cliente quando a nota emitida muda de situação. | aberto |
