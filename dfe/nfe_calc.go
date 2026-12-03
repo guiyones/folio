@@ -20,9 +20,8 @@ type Totals struct {
 }
 
 // Compute spreads the note's discount, freight, insurance and other expenses
-// over the items in proportion to their value, and sums the totals. Each
-// share is rounded down and the last item takes the remainder, so the parts
-// always add up to the whole. Amounts the client already put on an item are
+// over the items in proportion to their value (largest remainder, see
+// spread), and sums the totals. Amounts the client already put on an item are
 // added on top of its share. It fails only on arithmetic overflow; business
 // problems are for Validate.
 func Compute(n NoteInput) ([]ItemValues, Totals, error) {
@@ -68,24 +67,37 @@ func noPayment(pays []Payment) bool {
 	return slices.ContainsFunc(pays, func(py Payment) bool { return py.Kind == "90" })
 }
 
-// spread adds total to the items in proportion to their ProdCents: floor for
-// all but the last, which takes what is left.
+// spread adds total to the items in proportion to their ProdCents. Each item
+// gets its share rounded down; the cents left over go one per item to the
+// items with the largest remainder, ties in item order. So the parts add up
+// to total and no item gets more than its exact share rounded up.
 func spread(vals []ItemValues, sumProd, total int64, field func(*ItemValues) *int64) {
 	if total == 0 || len(vals) == 0 {
 		return
 	}
-	var given int64
-	last := len(vals) - 1
-	for i := range vals[:last] {
-		share := new(big.Int).Mul(big.NewInt(total), big.NewInt(vals[i].ProdCents))
-		if sumProd > 0 {
-			share.Quo(share, big.NewInt(sumProd)) // inputs are non-negative: Quo is floor
-		} else {
-			share.SetInt64(0)
-		}
-		s := share.Int64() // share <= total, so it fits
-		*field(&vals[i]) += s
-		given += s
+	if sumProd <= 0 {
+		*field(&vals[len(vals)-1]) += total // nothing to weigh by
+		return
 	}
-	*field(&vals[last]) += total - given
+
+	type part struct {
+		idx int
+		rem *big.Int
+	}
+	parts := make([]part, len(vals))
+	bigTotal, bigSum := big.NewInt(total), big.NewInt(sumProd)
+	left := total
+	for i := range vals {
+		share, rem := new(big.Int).DivMod(new(big.Int).Mul(bigTotal, big.NewInt(vals[i].ProdCents)), bigSum, new(big.Int))
+		s := share.Int64() // |share| <= |total|, so it fits
+		*field(&vals[i]) += s
+		left -= s
+		parts[i] = part{idx: i, rem: rem}
+	}
+
+	// DivMod is Euclidean: remainders are in [0, sumProd), so 0 <= left < len(vals).
+	slices.SortStableFunc(parts, func(a, b part) int { return b.rem.Cmp(a.rem) })
+	for _, p := range parts[:left] {
+		*field(&vals[p.idx])++
+	}
 }

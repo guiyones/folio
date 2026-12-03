@@ -37,7 +37,7 @@ func TestComputeRateioRemainder(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := []int64{vals[0].DiscountCents, vals[1].DiscountCents, vals[2].DiscountCents}
-	if got[0] != 33 || got[1] != 33 || got[2] != 34 || tot.DiscountCents != 100 {
+	if got[0] != 34 || got[1] != 33 || got[2] != 33 || tot.DiscountCents != 100 { // tie: first item
 		t.Fatalf("descontos %v, total %d", got, tot.DiscountCents)
 	}
 }
@@ -69,19 +69,40 @@ func TestComputeItemLevelAddsOnTop(t *testing.T) {
 	}
 }
 
+func TestComputeRateioLargestRemainder(t *testing.T) {
+	n, e := loadExample(t)
+	for i, price := range []string{"10.00", "10.00", "0.01"} {
+		n.Items[i].Qty, n.Items[i].UnitPrice = mustDec(t, "1"), mustDec(t, price)
+	}
+	n.DiscountCents = 2000
+	n.Payments = []Payment{{Kind: "01", AmountCents: 1}}
+	vals, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []int64{vals[0].DiscountCents, vals[1].DiscountCents, vals[2].DiscountCents}
+	if got[0] != 1000 || got[1] != 999 || got[2] != 1 || tot.DiscountCents != 2000 {
+		t.Fatalf("descontos %v, total %d; quer [1000 999 1]", got, tot.DiscountCents)
+	}
+	if p := Validate(n, e); p != nil {
+		t.Fatalf("problemas: %v", p)
+	}
+}
+
+// With the largest remainder no item gets more than its exact share rounded
+// up, so a discount only exceeds an item when it exceeds the whole note.
 func TestComputeDiscountOverItem(t *testing.T) {
-	_, e := loadExample(t)
-	n, _ := loadExample(t)
+	n, e := loadExample(t)
 	n.Items = []Item{itemOf(t, "99.00"), itemOf(t, "0.50")}
 	n.DiscountCents = 10000
 	vals, _, err := Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vals[1].DiscountCents <= vals[1].ProdCents {
+	if vals[0].DiscountCents <= vals[0].ProdCents {
 		t.Fatalf("esperava desconto maior que o item: %+v", vals)
 	}
-	wantProblem(t, Validate(n, e), "desconto maior que o valor do item 2")
+	wantProblem(t, Validate(n, e), "desconto maior que o valor do item 1")
 }
 
 func TestComputeChange(t *testing.T) {
