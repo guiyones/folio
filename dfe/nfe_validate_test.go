@@ -52,6 +52,8 @@ func TestValidateRules(t *testing.T) {
 		{"CSOSN", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "101" }, "CSOSN 101 ainda não suportado"},
 		{"PISCST", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST = "01" }, "CST de PIS 01 ainda não suportado"},
 		{"COFINSCST", func(n *NoteInput, e *Emitter) { n.Items[0].COFINSCST = "01" }, "CST de COFINS 01 ainda não suportado"},
+		{"CRT2", func(n *NoteInput, e *Emitter) { e.CRT = 2 }, "CRT 2 (Simples com excesso de sublimite) ainda não suportado"},
+		{"CRTInvalid", func(n *NoteInput, e *Emitter) { e.CRT = 9 }, "CRT 9 do emitente inválido"},
 		{"CRT", func(n *NoteInput, e *Emitter) { e.CRT = 3 }, "regime normal (CRT 3) ainda não suportado"},
 		{"NCM", func(n *NoteInput, e *Emitter) { n.Items[0].NCM = "1234" }, "item 1: NCM precisa ter 8 dígitos"},
 		{"CityCode", func(n *NoteInput, e *Emitter) { n.Recipient.Address.CityCode = 123 }, "código IBGE do município do destinatário precisa ter 7 dígitos"},
@@ -73,12 +75,39 @@ func TestValidateRules(t *testing.T) {
 	}
 }
 
+func TestValidateAccepted(t *testing.T) {
+	tests := []struct {
+		name string
+		mod  func(n *NoteInput, e *Emitter)
+	}{
+		{"CRT4", func(n *NoteInput, e *Emitter) { e.CRT = 4 }},
+		{"CSOSN500", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "500" }},
+		{"CSOSN400", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "400" }},
+		{"CST07", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "07", "07" }},
+		{"CST49", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "49", "49" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n, e := loadExample(t)
+			tt.mod(&n, &e)
+			if p := Validate(n, e); p != nil {
+				t.Fatalf("problemas: %v", p)
+			}
+		})
+	}
+}
+
 func TestValidatePaymentShort(t *testing.T) {
 	t.Skip("depende da Tarefa 5")
 	n, e := loadExample(t)
 	n.Items = n.Items[:1]
-	n.Items[0].Qty, _ = ParseDecimal("1", 4)
-	n.Items[0].UnitPrice, _ = ParseDecimal("12.50", 4)
+	var err error
+	if n.Items[0].Qty, err = ParseDecimal("1", 4); err != nil {
+		t.Fatal(err)
+	}
+	if n.Items[0].UnitPrice, err = ParseDecimal("12.50", 4); err != nil {
+		t.Fatal(err)
+	}
 	n.Payments = []Payment{{Kind: "01", AmountCents: 1000}}
 	wantProblem(t, Validate(n, e), "pagamentos (R$ 10.00) menores que o total da nota (R$ 12.50)")
 }

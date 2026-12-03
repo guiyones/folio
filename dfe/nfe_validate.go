@@ -3,11 +3,19 @@ package dfe
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
 // maxItems is the limit of det elements in an NF-e.
 const maxItems = 990
+
+// Tax codes folio can issue: CSOSN without credit or ST, and the PIS/COFINS
+// CSTs without tax or with a fixed 99.
+var (
+	csosnOK = []string{"102", "103", "300", "400", "500"}
+	cstOK   = []string{"04", "05", "06", "07", "08", "09", "49", "99"}
+)
 
 // Problems lists what is wrong with a note, in Portuguese, in field order.
 type Problems []string
@@ -24,12 +32,14 @@ func Validate(n NoteInput, e Emitter) Problems {
 	var p Problems
 	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
 
-	if e.CRT != 1 && e.CRT != 2 {
-		if e.CRT == 3 {
-			add("regime normal (CRT 3) ainda não suportado")
-		} else {
-			add("CRT %d do emitente inválido", e.CRT)
-		}
+	switch e.CRT {
+	case 1, 4:
+	case 2:
+		add("CRT 2 (Simples com excesso de sublimite) ainda não suportado")
+	case 3:
+		add("regime normal (CRT 3) ainda não suportado")
+	default:
+		add("CRT %d do emitente inválido", e.CRT)
 	}
 
 	r := n.Recipient
@@ -72,13 +82,13 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 	default:
 		add("item %d: CFOP %s inválido", num, it.CFOP)
 	}
-	if it.CSOSN != "102" {
+	if !slices.Contains(csosnOK, it.CSOSN) {
 		add("item %d: CSOSN %s ainda não suportado", num, it.CSOSN)
 	}
-	if it.PISCST != "99" {
+	if !slices.Contains(cstOK, it.PISCST) {
 		add("item %d: CST de PIS %s ainda não suportado", num, it.PISCST)
 	}
-	if it.COFINSCST != "99" {
+	if !slices.Contains(cstOK, it.COFINSCST) {
 		add("item %d: CST de COFINS %s ainda não suportado", num, it.COFINSCST)
 	}
 }

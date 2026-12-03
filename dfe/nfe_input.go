@@ -131,7 +131,7 @@ func (d *Decimal) UnmarshalJSON(data []byte) error {
 	}
 	v, err := ParseDecimal(s, 4)
 	if err != nil {
-		return err
+		return fmt.Errorf("lendo decimal: %w", err)
 	}
 	*d = v
 	return nil
