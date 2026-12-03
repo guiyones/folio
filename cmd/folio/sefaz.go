@@ -50,7 +50,7 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil // Parse already printed the options
 		}
-		return err
+		return fmt.Errorf("sefaz %s: %w", sub, err)
 	}
 	if *pfxPath == "" {
 		flags.Usage()
@@ -63,11 +63,11 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 	}
 	pass, err := pfxPassword()
 	if err != nil {
-		return err
+		return fmt.Errorf("senha do certificado: %w", err)
 	}
 	cert, err := dfe.LoadPFX(data, pass)
 	if err != nil {
-		return err
+		return fmt.Errorf("abrindo %s: %w", *pfxPath, err)
 	}
 	if sub == "cadastro" && *emitFile != "" && *cnpj != "" && *cnpj != cert.CNPJ {
 		return fmt.Errorf("--emitente só grava o emitente do próprio certificado (%s), não de %s", cert.CNPJ, *cnpj)
@@ -75,21 +75,21 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 
 	a, err := authorizerFor(*uf, dfe.Env(*amb))
 	if err != nil {
-		return err
+		return fmt.Errorf("autorizador: uf[%d]: %w", *uf, err)
 	}
 	roots, err := sefazRootsFn()
 	if err != nil {
-		return err
+		return fmt.Errorf("raízes da SEFAZ: %w", err)
 	}
 	client, err := dfe.NewClient(cert, dfe.Env(*amb), dfe.WithRootCAs(roots), dfe.WithAuthorizer(a))
 	if err != nil {
-		return err
+		return fmt.Errorf("cliente da SEFAZ: %w", err)
 	}
 
 	if sub == "status" {
 		r, err := client.StatusServico(ctx)
 		if err != nil {
-			return err
+			return fmt.Errorf("sefaz status: %w", err)
 		}
 		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)
 		if r.CStat != "107" {
@@ -109,7 +109,7 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string, out io.Writer) error {
 	r, err := client.ConsultaCadastro(ctx, cnpj)
 	if err != nil {
-		return err
+		return fmt.Errorf("sefaz cadastro: cnpj[%s]: %w", cnpj, err)
 	}
 	if len(r.Found) == 0 {
 		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)

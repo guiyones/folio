@@ -284,3 +284,48 @@ func TestSefazCadastroOtherCNPJ(t *testing.T) {
 		}
 	})
 }
+
+func TestSefazErrorsHaveContext(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		args func(pfx string) []string
+		pass string
+		want func(pfx string) string
+	}{
+		{
+			name: "wrong-password",
+			body: statusXML,
+			args: func(pfx string) []string { return []string{"status", "--pfx", pfx} },
+			pass: "errada",
+			want: func(pfx string) string { return "abrindo " + pfx + ": " },
+		},
+		{
+			name: "status-call",
+			body: `<nfeResultMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeStatusServico4"/>`,
+			args: func(pfx string) []string { return []string{"status", "--pfx", pfx} },
+			want: func(string) string { return "sefaz status: " },
+		},
+		{
+			name: "cadastro-call",
+			body: cadFoundXML,
+			args: func(pfx string) []string { return []string{"cadastro", "--pfx", pfx, "--cnpj", "123"} },
+			want: func(string) string { return "sefaz cadastro: cnpj[123]: " },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pfx := fakeSefaz(t, tt.body)
+			if tt.pass != "" {
+				t.Setenv("FOLIO_PFX_PASSWORD", tt.pass)
+			}
+
+			var out bytes.Buffer
+			err := sefaz(context.Background(), tt.args(pfx), &out)
+			if want := tt.want(pfx); err == nil || !strings.HasPrefix(err.Error(), want) {
+				t.Errorf("err = %v, want it to start with %q", err, want)
+			}
+		})
+	}
+}
