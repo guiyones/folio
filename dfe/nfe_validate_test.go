@@ -106,6 +106,9 @@ func TestValidateRules(t *testing.T) {
 		{"EmitterIELetters", func(n *NoteInput, e *Emitter) { e.IE = "ISENTO" }, "IE do emitente deve ter só números"},
 		{"EmitterIEEmpty", func(n *NoteInput, e *Emitter) { e.IE = "" }, "IE do emitente deve ter de 2 a 14 dígitos"},
 		{"CarrierCNPJ", func(n *NoteInput, e *Emitter) { n.Transport.CarrierCNPJ = "11222333000182" }, "CNPJ do transportador inválido"},
+		{"EmitterCityUF", func(n *NoteInput, e *Emitter) { e.Address.CityCode = 3550308 }, "código do município do emitente não é da UF PR"},
+		{"EmitterCityCode", func(n *NoteInput, e *Emitter) { e.Address.CityCode = 41069 }, "código IBGE do município do emitente precisa ter 7 dígitos"},
+		{"RecipientCityUF", func(n *NoteInput, e *Emitter) { n.Recipient.Address.CityCode = 4205407 }, "código do município do destinatário não é da UF PR"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {

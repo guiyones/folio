@@ -62,6 +62,7 @@ func Validate(n NoteInput, e Emitter) Problems {
 	checkText("emitente: nome fantasia", e.Fantasy, 1, 60, add)
 	checkIE("emitente", e.IE, add)
 	checkAddress("emitente", e.Address, add)
+	checkCity("emitente", e.Address, add)
 
 	r := n.Recipient
 	if !validCNPJ(r.CNPJ) {
@@ -81,9 +82,7 @@ func Validate(n NoteInput, e Emitter) Problems {
 	if r.Address.UF != e.Address.UF {
 		add("venda para outra UF ainda não suportada")
 	}
-	if r.Address.CityCode < 1000000 || r.Address.CityCode > 9999999 {
-		add("código IBGE do município do destinatário precisa ter 7 dígitos")
-	}
+	checkCity("destinatário", r.Address, add)
 
 	switch {
 	case len(n.Items) == 0:
@@ -108,6 +107,19 @@ func Validate(n NoteInput, e Emitter) Problems {
 	checkText("informações complementares", n.Extra, 1, 5000, add)
 	validateTotals(n, add)
 	return p
+}
+
+// checkCity reports an IBGE municipality code that does not have 7 digits
+// or whose first two are not the code of the address's UF. An unknown UF is
+// left for Build, which refuses it.
+func checkCity(who string, a Address, add func(string, ...any)) {
+	if a.CityCode < 1000000 || a.CityCode > 9999999 {
+		add("código IBGE do município do %s precisa ter 7 dígitos", who)
+		return
+	}
+	if uf, ok := ufCodes[a.UF]; ok && a.CityCode/100000 != uf {
+		add("código do município do %s não é da UF %s", who, a.UF)
+	}
 }
 
 // checkIE reports an IE that is not 2 to 14 digits (TIeDestNaoIsento).
