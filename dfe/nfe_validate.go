@@ -1,6 +1,7 @@
 package dfe
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -70,12 +71,31 @@ func Validate(n NoteInput, e Emitter) Problems {
 		}
 	}
 
+	notNegative("", n.DiscountCents, n.FreightCents, n.InsuranceCents, n.OtherCents, add)
 	if m := n.Transport.Mode; m == nil || !slices.Contains(modFreteOK, *m) {
 		add("transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)")
 	}
 	validatePayments(n.Payments, add)
 	validateTotals(n, add)
 	return p
+}
+
+// notNegative reports the discount, freight, insurance and other expenses
+// below zero, prefixed by where they are ("item 2: ").
+func notNegative(where string, discount, freight, insurance, other int64, add func(string, ...any)) {
+	for _, f := range []struct {
+		value int64
+		msg   string
+	}{
+		{discount, "desconto não pode ser negativo"},
+		{freight, "frete não pode ser negativo"},
+		{insurance, "seguro não pode ser negativo"},
+		{other, "outras despesas não podem ser negativas"},
+	} {
+		if f.value < 0 {
+			add("%s%s", where, f.msg)
+		}
+	}
 }
 
 func validateItem(num int, it Item, add func(string, ...any)) {
@@ -89,9 +109,13 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 	default:
 		add("item %d: CFOP %s inválido", num, it.CFOP)
 	}
+	if it.Qty.isZero() {
+		add("item %d: quantidade precisa ser maior que zero", num)
+	}
 	if it.UnitPrice.isZero() {
 		add("item %d: preço precisa ser maior que zero", num)
 	}
+	notNegative(fmt.Sprintf("item %d: ", num), it.DiscountCents, it.FreightCents, it.InsuranceCents, it.OtherCents, add)
 	if !slices.Contains(csosnOK, it.CSOSN) {
 		add("item %d: CSOSN %s ainda não suportado", num, it.CSOSN)
 	}
@@ -107,6 +131,11 @@ func validatePayments(pays []Payment, add func(string, ...any)) {
 	if len(pays) == 0 {
 		add("a nota precisa de pelo menos uma forma de pagamento")
 		return
+	}
+	for i, py := range pays {
+		if py.AmountCents < 0 {
+			add("pagamento %d: valor não pode ser negativo", i+1)
+		}
 	}
 	if len(pays) > 1 && noPayment(pays) {
 		add(`"90" (sem pagamento) não pode vir com outra forma`)
@@ -126,8 +155,15 @@ func validateTotals(n NoteInput, add func(string, ...any)) {
 		return
 	}
 	vals, tot, err := Compute(n)
-	if err != nil {
+	switch {
+	case errors.Is(err, errTooLarge):
+		add("total da nota acima do limite")
+		return
+	case err != nil:
 		add("%v", err)
+		return
+	case tot.ProdCents > maxCents || tot.NFCents > maxCents || tot.PaidCents > maxCents:
+		add("total da nota acima do limite")
 		return
 	}
 	for i, v := range vals {

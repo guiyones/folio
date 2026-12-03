@@ -100,7 +100,11 @@ func MulCents(q, unit Decimal) (int64, error) {
 	return p.Int64(), nil
 }
 
-// FormatCents formats cents as "12.34".
+// FormatCents formats cents as "12.34", or "-12.34" for a negative amount.
 func FormatCents(c int64) string {
-	return Decimal{units: c, scale: 2}.String(2)
+	sign, u := "", uint64(c)
+	if c < 0 {
+		sign, u = "-", -u // two's complement: right even for math.MinInt64
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, u/100, u%100)
 }

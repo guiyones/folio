@@ -1,6 +1,7 @@
 package dfe_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -67,7 +68,10 @@ func TestMulCents(t *testing.T) {
 }
 
 func TestFormatCents(t *testing.T) {
-	for in, want := range map[int64]string{0: "0.00", 5: "0.05", 1234: "12.34", 100: "1.00"} {
+	for in, want := range map[int64]string{
+		0: "0.00", 5: "0.05", 1234: "12.34", 100: "1.00",
+		-5: "-0.05", -1234: "-12.34", math.MinInt64: "-92233720368547758.08",
+	} {
 		if got := dfe.FormatCents(in); got != want {
 			t.Errorf("FormatCents(%d) = %s, want %s", in, got, want)
 		}

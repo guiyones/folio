@@ -1,6 +1,7 @@
 package dfe
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -19,12 +20,24 @@ type Totals struct {
 	PaidCents, ChangeCents                                                      int64
 }
 
+// maxCents is the largest amount the layout takes (TDec_1302: 13 integer
+// digits and 2 decimals).
+const maxCents = 999999999999999
+
+// errTooLarge is returned when an amount or a total does not fit maxCents.
+var errTooLarge = errors.New("total da nota acima do limite")
+
 // Compute spreads the note's discount, freight, insurance and other expenses
 // over the items in proportion to their value (largest remainder, see
 // spread), and sums the totals. Amounts the client already put on an item are
-// added on top of its share. It fails only on arithmetic overflow; business
-// problems are for Validate.
+// added on top of its share. It fails only when an amount or a total goes
+// past maxCents (errTooLarge) or the arithmetic overflows; business problems
+// are for Validate.
 func Compute(n NoteInput) ([]ItemValues, Totals, error) {
+	if err := withinLimit(n.DiscountCents, n.FreightCents, n.InsuranceCents, n.OtherCents); err != nil {
+		return nil, Totals{}, fmt.Errorf("totais da nota: %w", err)
+	}
+
 	vals := make([]ItemValues, len(n.Items))
 	var t Totals
 	for i, it := range n.Items {
@@ -32,34 +45,78 @@ func Compute(n NoteInput) ([]ItemValues, Totals, error) {
 		if err != nil {
 			return nil, Totals{}, fmt.Errorf("item %d: %w", i+1, err)
 		}
-		vals[i].ProdCents = p
-		vals[i].DiscountCents = it.DiscountCents
-		vals[i].FreightCents = it.FreightCents
-		vals[i].InsuranceCents = it.InsuranceCents
-		vals[i].OtherCents = it.OtherCents
-		t.ProdCents += p
+		if err := withinLimit(p, it.DiscountCents, it.FreightCents, it.InsuranceCents, it.OtherCents); err != nil {
+			return nil, Totals{}, fmt.Errorf("item %d: %w", i+1, err)
+		}
+		vals[i] = ItemValues{
+			ProdCents: p, DiscountCents: it.DiscountCents, FreightCents: it.FreightCents,
+			InsuranceCents: it.InsuranceCents, OtherCents: it.OtherCents,
+		}
+		if t.ProdCents, err = addCents(t.ProdCents, p); err != nil {
+			return nil, Totals{}, fmt.Errorf("somando os produtos: %w", err)
+		}
 	}
 
+	// Every input is within maxCents, so an item plus its share still fits.
 	spread(vals, t.ProdCents, n.DiscountCents, func(v *ItemValues) *int64 { return &v.DiscountCents })
 	spread(vals, t.ProdCents, n.FreightCents, func(v *ItemValues) *int64 { return &v.FreightCents })
 	spread(vals, t.ProdCents, n.InsuranceCents, func(v *ItemValues) *int64 { return &v.InsuranceCents })
 	spread(vals, t.ProdCents, n.OtherCents, func(v *ItemValues) *int64 { return &v.OtherCents })
 
+	var err error
 	for _, v := range vals {
-		t.DiscountCents += v.DiscountCents
-		t.FreightCents += v.FreightCents
-		t.InsuranceCents += v.InsuranceCents
-		t.OtherCents += v.OtherCents
+		for _, f := range []struct {
+			sum *int64
+			add int64
+		}{
+			{&t.DiscountCents, v.DiscountCents}, {&t.FreightCents, v.FreightCents},
+			{&t.InsuranceCents, v.InsuranceCents}, {&t.OtherCents, v.OtherCents},
+		} {
+			if *f.sum, err = addCents(*f.sum, f.add); err != nil {
+				return nil, Totals{}, fmt.Errorf("somando os itens: %w", err)
+			}
+		}
 	}
-	t.NFCents = t.ProdCents - t.DiscountCents + t.FreightCents + t.InsuranceCents + t.OtherCents
+	nf := []int64{t.ProdCents, -t.DiscountCents, t.FreightCents, t.InsuranceCents, t.OtherCents}
+	for _, c := range nf {
+		if t.NFCents, err = addCents(t.NFCents, c); err != nil {
+			return nil, Totals{}, fmt.Errorf("somando o total da nota: %w", err)
+		}
+	}
 
-	for _, py := range n.Payments {
-		t.PaidCents += py.AmountCents
+	for i, py := range n.Payments {
+		if err := withinLimit(py.AmountCents); err != nil {
+			return nil, Totals{}, fmt.Errorf("pagamento %d: %w", i+1, err)
+		}
+		if t.PaidCents, err = addCents(t.PaidCents, py.AmountCents); err != nil {
+			return nil, Totals{}, fmt.Errorf("somando os pagamentos: %w", err)
+		}
 	}
 	if t.PaidCents > t.NFCents && !noPayment(n.Payments) {
 		t.ChangeCents = t.PaidCents - t.NFCents
 	}
 	return vals, t, nil
+}
+
+// withinLimit returns errTooLarge when an amount goes past maxCents either
+// way. Negative amounts are for Validate to refuse; here they only must not
+// overflow.
+func withinLimit(amounts ...int64) error {
+	for _, c := range amounts {
+		if c > maxCents || c < -maxCents {
+			return errTooLarge
+		}
+	}
+	return nil
+}
+
+// addCents returns a+b, or errTooLarge when the sum overflows int64.
+func addCents(a, b int64) (int64, error) {
+	s := a + b
+	if (b > 0 && s < a) || (b < 0 && s > a) {
+		return 0, errTooLarge
+	}
+	return s, nil
 }
 
 // noPayment reports whether the note is marked "sem pagamento" (tPag 90).

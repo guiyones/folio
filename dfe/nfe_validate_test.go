@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -67,6 +68,22 @@ func TestValidateRules(t *testing.T) {
 		{"TransportModeMissing", func(n *NoteInput, e *Emitter) { n.Transport.Mode = nil }, "transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)"},
 		{"TransportModeInvalid", func(n *NoteInput, e *Emitter) { five := 5; n.Transport.Mode = &five }, "transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)"},
 		{"PriceZero", func(n *NoteInput, e *Emitter) { n.Items[1].UnitPrice = Decimal{} }, "item 2: preço precisa ser maior que zero"},
+		{"NoteDiscountNegative", func(n *NoteInput, e *Emitter) { n.DiscountCents = -1 }, "desconto não pode ser negativo"},
+		{"NoteFreightNegative", func(n *NoteInput, e *Emitter) { n.FreightCents = -1 }, "frete não pode ser negativo"},
+		{"NoteInsuranceNegative", func(n *NoteInput, e *Emitter) { n.InsuranceCents = -1 }, "seguro não pode ser negativo"},
+		{"NoteOtherNegative", func(n *NoteInput, e *Emitter) { n.OtherCents = -1 }, "outras despesas não podem ser negativas"},
+		{"ItemDiscountNegative", func(n *NoteInput, e *Emitter) { n.Items[0].DiscountCents = -1 }, "item 1: desconto não pode ser negativo"},
+		{"ItemFreightNegative", func(n *NoteInput, e *Emitter) { n.Items[1].FreightCents = -1 }, "item 2: frete não pode ser negativo"},
+		{"ItemInsuranceNegative", func(n *NoteInput, e *Emitter) { n.Items[2].InsuranceCents = -1 }, "item 3: seguro não pode ser negativo"},
+		{"ItemOtherNegative", func(n *NoteInput, e *Emitter) { n.Items[0].OtherCents = -1 }, "item 1: outras despesas não podem ser negativas"},
+		{"PaymentNegative", func(n *NoteInput, e *Emitter) { n.Payments[1].AmountCents = -1 }, "pagamento 2: valor não pode ser negativo"},
+		{"QtyZero", func(n *NoteInput, e *Emitter) { n.Items[0].Qty = Decimal{} }, "item 1: quantidade precisa ser maior que zero"},
+		{"TotalOverLimit", func(n *NoteInput, e *Emitter) {
+			n.Items[0].Qty, n.Items[0].UnitPrice = Decimal{units: 1}, Decimal{units: 999999999999999, scale: 2}
+		}, "total da nota acima do limite"},
+		{"TotalOverflow", func(n *NoteInput, e *Emitter) {
+			n.Items[0].FreightCents, n.Items[1].FreightCents = math.MaxInt64, math.MaxInt64
+		}, "total da nota acima do limite"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {
