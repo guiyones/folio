@@ -95,8 +95,19 @@ func Build(is Issue) (Built, error) {
 	return Built{Key: key, XML: out, Totals: tot}, nil
 }
 
-// SignNFe signs the infNFe of b and returns the signed <NFe>.
+// SignNFe signs the infNFe of b and returns the signed <NFe>. The
+// certificate must belong to the CNPJ inside the access key, the emitter's,
+// since SEFAZ rejects a note signed by anyone else.
 func SignNFe(b Built, cert *Certificate) ([]byte, error) {
+	switch {
+	case cert == nil:
+		return nil, fmt.Errorf("assinando a NF-e %s: certificado ausente", b.Key)
+	case len(b.Key) != 44:
+		return nil, fmt.Errorf("assinando a NF-e %s: chave com %d dígitos (esperado 44)", b.Key, len(b.Key))
+	case cert.CNPJ != b.Key[6:20]:
+		return nil, fmt.Errorf("assinando a NF-e %s: o certificado é de %s, mas a nota é do CNPJ %s", b.Key, cert.CNPJ, b.Key[6:20])
+	}
+
 	signed, err := SignEnveloped(b.XML, "NFe"+b.Key, cert)
 	if err != nil {
 		return nil, fmt.Errorf("assinando a NF-e %s: %w", b.Key, err)

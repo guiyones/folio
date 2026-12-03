@@ -327,3 +327,31 @@ func TestBuildRejectsReservedSerie(t *testing.T) {
 		t.Errorf("série 889: %v", err)
 	}
 }
+
+func TestSignNFeRejectsOtherCNPJ(t *testing.T) {
+	b, err := Build(exampleIssue(t, Homologation))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+
+	_, err = SignNFe(b, testCert(t, "12345678000195"))
+	want := "assinando a NF-e " + b.Key + ": o certificado é de 12345678000195, mas a nota é do CNPJ 11222333000181"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func TestSignNFeRejectsBadInput(t *testing.T) {
+	b, err := Build(exampleIssue(t, Homologation))
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if _, err := SignNFe(b, nil); err == nil || !strings.Contains(err.Error(), "certificado ausente") {
+		t.Errorf("nil cert: err = %v", err)
+	}
+	short := b
+	short.Key = b.Key[:20]
+	if _, err := SignNFe(short, testCert(t, "11222333000181")); err == nil || !strings.Contains(err.Error(), "chave com 20 dígitos") {
+		t.Errorf("short key: err = %v", err)
+	}
+}
