@@ -47,8 +47,11 @@ func fakeSefaz(t *testing.T, body string) string {
 	t.Cleanup(func() { authorizerFor, sefazRootsFn = oldFor, oldRoots })
 	authorizerFor = func(uf int, env dfe.Env) (dfe.Authorizer, error) {
 		a, err := dfe.AuthorizerFor(uf, env)
+		if err != nil {
+			return dfe.Authorizer{}, err
+		}
 		a.StatusServico, a.ConsultaCadastro = srv.URL, srv.URL
-		return a, err
+		return a, nil
 	}
 	sefazRootsFn = func() (*x509.CertPool, error) { return srv.Roots, nil }
 
