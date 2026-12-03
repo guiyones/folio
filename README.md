@@ -31,7 +31,8 @@ Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emiti
 | `FOLIO_CERT_KEY_ID` | nome da chave (padrão `k1`), para trocar de chave no futuro |
 | `FOLIO_ADDR` | endereço da API (padrão `:8080`) |
 | `FOLIO_SEFAZ_CA` | PEM com outras CAs para a SEFAZ. A raiz ICP-Brasil v10 já vem embutida no binário; a variável só acrescenta CAs a ela. Nunca desligue a verificação TLS. |
-| `FOLIO_PFX_PASSWORD` | senha do certificado para `admin cert-upload`, `consulta` e `sefaz`; sem ela, a senha é pedida no terminal. Nunca vai por argumento. |
+| `FOLIO_RESPTEC_CNPJ`, `FOLIO_RESPTEC_CONTATO`, `FOLIO_RESPTEC_EMAIL`, `FOLIO_RESPTEC_FONE` | responsável técnico que vai em toda NF-e (`infRespTec`): CNPJ, nome de contato, e-mail e telefone de quem mantém o sistema. Obrigatórias para `nfe montar`. |
+| `FOLIO_PFX_PASSWORD` | senha do certificado para `admin cert-upload`, `consulta` `sefaz` e `nfe`; sem ela, a senha é pedida no terminal. Nunca vai por argumento. |
 
 ## Uso
 
@@ -68,6 +69,15 @@ go run ./cmd/folio sefaz cadastro --pfx certificado.pfx --emitente emitente.json
 ```
 
 `status` pergunta ao autorizador da UF se o serviço está em operação (cStat 107). `cadastro` mostra as inscrições estaduais do CNPJ do certificado (ou de outro, com `--cnpj`). Com `--emitente`, grava os dados do emitente quando há exatamente uma IE habilitada; o arquivo nunca é sobrescrito. Nenhum dos dois emite nada fiscal.
+
+### Montar uma NF-e sem enviar
+
+```sh
+go run ./cmd/folio nfe montar --pfx cert.pfx --emitente emitente.json --nota docs/exemplos/nota.json --serie 1 --numero 1 --amb 2
+make conferir-nfe XML=out/<chave>-assinada.xml   # schema oficial + assinatura
+```
+
+Monta, assina e grava `out/<chave>-assinada.xml`; não envia à SEFAZ. Problemas da nota saem um por linha, sem gravar arquivo.
 
 ## Desenvolvimento
 
