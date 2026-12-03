@@ -1,7 +1,6 @@
 package dfe_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -89,16 +88,6 @@ func TestICPBrasilRootsHasV10(t *testing.T) {
 	pool, err := dfe.ICPBrasilRoots()
 	if err != nil || pool == nil {
 		t.Fatalf("roots: %v", err)
-	}
-}
-
-func TestAuthorizerMissing(t *testing.T) {
-	c, _ := newClient(t, answer(nil))
-	if _, err := c.StatusServico(context.Background()); !errors.Is(err, dfe.ErrNoAuthorizer) {
-		t.Errorf("status err = %v", err)
-	}
-	if _, err := c.ConsultaCadastro(context.Background(), cnpj); !errors.Is(err, dfe.ErrNoAuthorizer) {
-		t.Errorf("cadastro err = %v", err)
 	}
 }
 

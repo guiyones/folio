@@ -2,6 +2,8 @@ package dfe_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/guiyones/folio/dfe"
@@ -54,5 +56,70 @@ func TestConsultaCadastroNotFound(t *testing.T) {
 	}
 	if r.CStat != "259" || len(r.Found) != 0 {
 		t.Errorf("result = %+v", r)
+	}
+}
+
+func TestConsultaCadastroErrors(t *testing.T) {
+	tests := []struct {
+		name     string
+		client   func(t *testing.T) (*dfe.Client, *dfetest.Server)
+		cnpj     string
+		wantIs   error
+		wantMsg  string
+		wantReqs int
+	}{
+		{
+			name: "no-retConsCad",
+			client: func(t *testing.T) (*dfe.Client, *dfetest.Server) {
+				return authClient(t, answer(dfetest.Envelope(
+					`<nfeResultMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/CadConsultaCadastro4"><outro/></nfeResultMsg>`)))
+			},
+			cnpj:     cnpj,
+			wantMsg:  "a resposta não tem retConsCad",
+			wantReqs: 1,
+		},
+		{
+			name: "short-cnpj",
+			client: func(t *testing.T) (*dfe.Client, *dfetest.Server) {
+				return authClient(t, answer(nil))
+			},
+			cnpj:    "1122233300018",
+			wantMsg: "precisa ter 14 dígitos",
+		},
+		{
+			name: "formatted-cnpj",
+			client: func(t *testing.T) (*dfe.Client, *dfetest.Server) {
+				return authClient(t, answer(nil))
+			},
+			cnpj:    "11.222.333/0001-81",
+			wantMsg: "precisa ter 14 dígitos",
+		},
+		{
+			name: "no-authorizer",
+			client: func(t *testing.T) (*dfe.Client, *dfetest.Server) {
+				return newClient(t, answer(nil))
+			},
+			cnpj:   cnpj,
+			wantIs: dfe.ErrNoAuthorizer,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, srv := tt.client(t)
+			_, err := c.ConsultaCadastro(context.Background(), tt.cnpj)
+			if err == nil {
+				t.Fatal("err = nil")
+			}
+			if tt.wantIs != nil && !errors.Is(err, tt.wantIs) {
+				t.Errorf("err = %v, want errors.Is %v", err, tt.wantIs)
+			}
+			if tt.wantMsg != "" && !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Errorf("err = %v, want it to contain %q", err, tt.wantMsg)
+			}
+			if got := len(srv.Requests()); got != tt.wantReqs {
+				t.Errorf("SEFAZ got %d requests, want %d", got, tt.wantReqs)
+			}
+		})
 	}
 }
