@@ -72,6 +72,9 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if sub == "cadastro" && *emitFile != "" && *cnpj != "" && *cnpj != cert.CNPJ {
+		return fmt.Errorf("--emitente só grava o emitente do próprio certificado (%s), não de %s", cert.CNPJ, *cnpj)
+	}
 
 	a, err := authorizerFor(*uf, dfe.Env(*amb))
 	if err != nil {

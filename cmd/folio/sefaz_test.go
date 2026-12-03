@@ -220,3 +220,34 @@ func TestSefazCadastroEmitenteNeedsOneEnabledIE(t *testing.T) {
 		})
 	}
 }
+
+func TestSefazCadastroOtherCNPJ(t *testing.T) {
+	const other = "99888777000166"
+
+	t.Run("emitente-refused", func(t *testing.T) {
+		pfx := fakeSefaz(t, cadFoundXML)
+		file := filepath.Join(t.TempDir(), "emitente.json")
+
+		var out bytes.Buffer
+		err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--cnpj", other, "--emitente", file}, &out)
+		want := "--emitente só grava o emitente do próprio certificado (" + testCNPJ + "), não de " + other
+		if err == nil || err.Error() != want {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+		if _, err := os.Stat(file); err == nil {
+			t.Error("emitente file written for another CNPJ")
+		}
+	})
+
+	t.Run("query-allowed", func(t *testing.T) {
+		pfx := fakeSefaz(t, cadFoundXML)
+
+		var out bytes.Buffer
+		if err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--cnpj", other}, &out); err != nil {
+			t.Fatalf("sefaz cadastro: %v", err)
+		}
+		if !strings.Contains(out.String(), "IE 1234567890") {
+			t.Errorf("out = %q", out.String())
+		}
+	})
+}
