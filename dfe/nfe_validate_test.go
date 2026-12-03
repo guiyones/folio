@@ -98,7 +98,6 @@ func TestValidateAccepted(t *testing.T) {
 }
 
 func TestValidatePaymentShort(t *testing.T) {
-	t.Skip("depende da Tarefa 5")
 	n, e := loadExample(t)
 	n.Items = n.Items[:1]
 	var err error

@@ -68,6 +68,7 @@ func Validate(n NoteInput, e Emitter) Problems {
 	}
 
 	validatePayments(n.Payments, add)
+	validateTotals(n, add)
 	return p
 }
 
@@ -109,6 +110,34 @@ func validatePayments(pays []Payment, add func(string, ...any)) {
 			add("forma de pagamento 99 precisa de descrição")
 			break
 		}
+	}
+}
+
+// validateTotals reports the problems that come from the arithmetic of the
+// note: a discount larger than its item and payments below the total.
+func validateTotals(n NoteInput, add func(string, ...any)) {
+	if len(n.Items) == 0 || len(n.Items) > maxItems {
+		return
+	}
+	vals, tot, err := Compute(n)
+	if err != nil {
+		add("%v", err)
+		return
+	}
+	for i, v := range vals {
+		if v.DiscountCents > v.ProdCents {
+			add("desconto maior que o valor do item %d", i+1)
+		}
+	}
+	if len(n.Payments) == 0 || noPayment(n.Payments) {
+		return
+	}
+	var paid int64
+	for _, py := range n.Payments {
+		paid += py.AmountCents
+	}
+	if paid < tot.NFCents {
+		add("pagamentos (R$ %s) menores que o total da nota (R$ %s)", FormatCents(paid), FormatCents(tot.NFCents))
 	}
 }
 

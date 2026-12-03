@@ -1,0 +1,110 @@
+package dfe
+
+import "testing"
+
+func mustDec(t *testing.T, s string) Decimal {
+	t.Helper()
+	d, err := ParseDecimal(s, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// itemOf builds an item worth cents (quantity 1).
+func itemOf(t *testing.T, price string) Item {
+	return Item{Qty: mustDec(t, "1"), UnitPrice: mustDec(t, price)}
+}
+
+func TestComputeSimple(t *testing.T) {
+	n := NoteInput{Items: []Item{
+		{Qty: mustDec(t, "2"), UnitPrice: mustDec(t, "10.00")},
+		{Qty: mustDec(t, "1"), UnitPrice: mustDec(t, "5.50")},
+	}}
+	_, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tot.ProdCents != 2550 || tot.NFCents != 2550 {
+		t.Fatalf("totais: %+v", tot)
+	}
+}
+
+func TestComputeRateioRemainder(t *testing.T) {
+	n := NoteInput{DiscountCents: 100, Items: []Item{itemOf(t, "10"), itemOf(t, "10"), itemOf(t, "10")}}
+	vals, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []int64{vals[0].DiscountCents, vals[1].DiscountCents, vals[2].DiscountCents}
+	if got[0] != 33 || got[1] != 33 || got[2] != 34 || tot.DiscountCents != 100 {
+		t.Fatalf("descontos %v, total %d", got, tot.DiscountCents)
+	}
+}
+
+func TestComputeRateioProportional(t *testing.T) {
+	n := NoteInput{FreightCents: 1000, Items: []Item{itemOf(t, "30"), itemOf(t, "10")}}
+	vals, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vals[0].FreightCents != 750 || vals[1].FreightCents != 250 {
+		t.Fatalf("frete: %+v", vals)
+	}
+	if tot.NFCents != 4000+1000 {
+		t.Fatalf("NF: %d", tot.NFCents)
+	}
+}
+
+func TestComputeItemLevelAddsOnTop(t *testing.T) {
+	a := itemOf(t, "10")
+	a.DiscountCents = 50
+	n := NoteInput{DiscountCents: 100, Items: []Item{a, itemOf(t, "10")}}
+	vals, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vals[0].DiscountCents != 100 || vals[1].DiscountCents != 50 || tot.DiscountCents != 150 {
+		t.Fatalf("descontos: %+v %+v", vals, tot)
+	}
+}
+
+func TestComputeDiscountOverItem(t *testing.T) {
+	_, e := loadExample(t)
+	n, _ := loadExample(t)
+	n.Items = []Item{itemOf(t, "99.00"), itemOf(t, "0.50")}
+	n.DiscountCents = 10000
+	vals, _, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vals[1].DiscountCents <= vals[1].ProdCents {
+		t.Fatalf("esperava desconto maior que o item: %+v", vals)
+	}
+	wantProblem(t, Validate(n, e), "desconto maior que o valor do item 2")
+}
+
+func TestComputeChange(t *testing.T) {
+	n := NoteInput{
+		Items:    []Item{{Qty: mustDec(t, "2"), UnitPrice: mustDec(t, "10.00")}, itemOf(t, "5.50")},
+		Payments: []Payment{{Kind: "01", AmountCents: 3000}},
+	}
+	_, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tot.ChangeCents != 450 {
+		t.Fatalf("troco: %d", tot.ChangeCents)
+	}
+}
+
+func TestComputeNoPaymentKind90(t *testing.T) {
+	n := NoteInput{Items: []Item{itemOf(t, "10")}, Payments: []Payment{{Kind: "90"}}}
+	_, tot, err := Compute(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tot.ChangeCents != 0 {
+		t.Fatalf("troco: %d", tot.ChangeCents)
+	}
+}
