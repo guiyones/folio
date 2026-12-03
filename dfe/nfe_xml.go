@@ -201,8 +201,10 @@ func total(t Totals) xTotal {
 	}}
 }
 
+// transp writes the freight group. Build only gets here after Validate, which
+// refuses a missing Mode.
 func transp(tr Transport) xTransp {
-	x := xTransp{ModFrete: tr.Mode}
+	x := xTransp{ModFrete: *tr.Mode}
 	if tr.CarrierCNPJ != "" || strings.TrimSpace(tr.CarrierName) != "" {
 		x.Transporta = &xTransporta{CNPJ: tr.CarrierCNPJ, XNome: strings.TrimSpace(tr.CarrierName)}
 	}

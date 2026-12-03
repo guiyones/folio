@@ -17,6 +17,9 @@ var (
 	cstOK   = []string{"04", "05", "06", "07", "08", "09", "49", "99"}
 )
 
+// modFreteOK are the freight modes of the layout.
+var modFreteOK = []int{0, 1, 2, 3, 4, 9}
+
 // Problems lists what is wrong with a note, in Portuguese, in field order.
 type Problems []string
 
@@ -67,6 +70,9 @@ func Validate(n NoteInput, e Emitter) Problems {
 		}
 	}
 
+	if m := n.Transport.Mode; m == nil || !slices.Contains(modFreteOK, *m) {
+		add("transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)")
+	}
 	validatePayments(n.Payments, add)
 	validateTotals(n, add)
 	return p

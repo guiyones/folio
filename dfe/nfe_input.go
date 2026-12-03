@@ -61,9 +61,10 @@ type Item struct {
 	COFINSCST      string  `json:"cofins_cst"`
 }
 
-// Transport is the freight data. Mode is modFrete.
+// Transport is the freight data. Mode is modFrete; it is a pointer so a JSON
+// without "mode" is told apart from mode 0 and refused.
 type Transport struct {
-	Mode        int    `json:"mode"`
+	Mode        *int   `json:"mode"`
 	CarrierCNPJ string `json:"carrier_cnpj"`
 	CarrierName string `json:"carrier_name"`
 	Volumes     int    `json:"volumes"`

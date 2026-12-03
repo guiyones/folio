@@ -64,6 +64,8 @@ func TestValidateRules(t *testing.T) {
 		}, `"90" (sem pagamento) não pode vir com outra forma`},
 		{"XPag", func(n *NoteInput, e *Emitter) { n.Payments[0].Kind = "99" }, "forma de pagamento 99 precisa de descrição"},
 		{"CFOP", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "6102" }, "item 1: CFOP 6102 é interestadual"},
+		{"TransportModeMissing", func(n *NoteInput, e *Emitter) { n.Transport.Mode = nil }, "transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)"},
+		{"TransportModeInvalid", func(n *NoteInput, e *Emitter) { five := 5; n.Transport.Mode = &five }, "transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {
@@ -94,6 +96,22 @@ func TestValidateAccepted(t *testing.T) {
 				t.Fatalf("problemas: %v", p)
 			}
 		})
+	}
+}
+
+func TestValidateTransportModeAbsentInJSON(t *testing.T) {
+	n, e := loadExample(t)
+	n.Transport = Transport{}
+	if err := json.Unmarshal([]byte(`{"carrier_name": "", "volumes": 0}`), &n.Transport); err != nil {
+		t.Fatal(err)
+	}
+	wantProblem(t, Validate(n, e), "transporte: informe o modo do frete")
+
+	if err := json.Unmarshal([]byte(`{"mode": 0}`), &n.Transport); err != nil {
+		t.Fatal(err)
+	}
+	if p := Validate(n, e); p != nil {
+		t.Fatalf("modo 0 (por conta do emitente) recusado: %v", p)
 	}
 }
 
