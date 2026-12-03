@@ -11,16 +11,28 @@ schema=dfe/testdata/schemas/nfe_v4.00.xsd
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
+# Pull the base64 certificate out of the signature first: an XML without
+# it was never signed, and saying so is clearer than the schema error.
+if ! cert=$(xmllint --xpath 'string(//*[local-name()="X509Certificate"])' "$xml" 2>&1); then
+	echo "$cert"
+	exit 1
+fi
+cert=$(printf '%s' "$cert" | tr -d ' \t\n\r')
+if [ -z "$cert" ]; then
+	echo "XML sem X509Certificate (não assinado?)"
+	exit 1
+fi
+
 if ! out=$(xmllint --noout --schema "$schema" "$xml" 2>&1); then
 	echo "$out"
 	exit 1
 fi
 echo "XML válido no schema"
 
-# Pull the base64 certificate out of the signature and wrap it as PEM.
+# Wrap the certificate as PEM for xmlsec1.
 {
 	echo "-----BEGIN CERTIFICATE-----"
-	xmllint --xpath 'string(//*[local-name()="X509Certificate"])' "$xml" | tr -d ' \n\r' | fold -w 64
+	printf '%s' "$cert" | fold -w 64
 	echo
 	echo "-----END CERTIFICATE-----"
 } >"$tmp/cert.pem"
