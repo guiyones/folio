@@ -44,3 +44,4 @@
 | 38 | revisão | melhoria | P | `internal/httpapi/accounts.go:105` Sobra do #5: `RequestScan` ainda repete no handler a condição do `Claim` (pausada, certificado, `next_scan_at`). | feito |
 | 39 | revisão | bug | M | `internal/httpapi` Upload com corpo acima de 2 MB (ex.: pfx grande) responde 401 "security requirements failed: reading failed: http: request body too large", porque o validador OpenAPI lê o corpo antes do handler. Deveria ser 413. | feito |
 | 40 | revisão | melhoria | P | `internal/httpapi/httpapi_test.go:143` `defer resp.Body.Close()` sem comentário do porquê. | feito |
+| 41 | construção | ajuste | P | `cmd/folio/admin.go:111` A saída do key-create mostra a chave e o prefixo quase juntos; no primeiro uso real a chave foi copiada errada duas vezes (com texto a mais, depois só o prefixo). Rotular a linha ("chave: fk_...") ou deixar o prefixo bem separado | aberto |
