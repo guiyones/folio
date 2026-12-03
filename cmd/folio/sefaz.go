@@ -95,6 +95,9 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)
+		if r.CStat != "107" {
+			return errors.New("a SEFAZ não está em operação (esperado 107)")
+		}
 		return nil
 	}
 
@@ -113,7 +116,10 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 	}
 	if len(r.Found) == 0 {
 		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)
-		return nil
+		if emitFile != "" {
+			return errors.New("nenhum cadastro encontrado; o emitente.json não foi gravado")
+		}
+		return errors.New("nenhum cadastro encontrado")
 	}
 
 	for _, c := range r.Found {

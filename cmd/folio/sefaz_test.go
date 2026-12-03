@@ -124,18 +124,51 @@ func TestSefazCadastroWritesEmitente(t *testing.T) {
 }
 
 func TestSefazCadastroNotFound(t *testing.T) {
-	pfx := fakeSefaz(t, cadNotFoundXML)
-	file := filepath.Join(t.TempDir(), "emitente.json")
+	tests := []struct {
+		name     string
+		emitente bool
+		wantErr  string
+	}{
+		{name: "query", wantErr: "nenhum cadastro encontrado"},
+		{name: "emitente", emitente: true, wantErr: "nenhum cadastro encontrado; o emitente.json não foi gravado"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pfx := fakeSefaz(t, cadNotFoundXML)
+			file := filepath.Join(t.TempDir(), "emitente.json")
+			args := []string{"cadastro", "--pfx", pfx}
+			if tt.emitente {
+				args = append(args, "--emitente", file)
+			}
+
+			var out bytes.Buffer
+			err := sefaz(context.Background(), args, &out)
+			if err == nil || err.Error() != tt.wantErr {
+				t.Errorf("err = %v, want %q", err, tt.wantErr)
+			}
+			if !strings.Contains(out.String(), "cStat 259: CNPJ da consulta nao cadastrado") {
+				t.Errorf("out = %q", out.String())
+			}
+			if _, err := os.Stat(file); err == nil {
+				t.Error("emitente file written for a CNPJ that was not found")
+			}
+		})
+	}
+}
+
+func TestSefazStatusNotOperating(t *testing.T) {
+	pfx := fakeSefaz(t, strings.Replace(strings.Replace(statusXML,
+		"<cStat>107</cStat>", "<cStat>108</cStat>", 1),
+		"Servico em Operacao", "Servico Paralisado Momentaneamente", 1))
 
 	var out bytes.Buffer
-	if err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out); err != nil {
-		t.Fatalf("sefaz cadastro: %v", err)
+	err := sefaz(context.Background(), []string{"status", "--pfx", pfx}, &out)
+	if want := "a SEFAZ não está em operação (esperado 107)"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
 	}
-	if !strings.Contains(out.String(), "cStat 259") {
+	if !strings.Contains(out.String(), "cStat 108: Servico Paralisado Momentaneamente") {
 		t.Errorf("out = %q", out.String())
-	}
-	if _, err := os.Stat(file); err == nil {
-		t.Error("emitente file written for a CNPJ that was not found")
 	}
 }
 
