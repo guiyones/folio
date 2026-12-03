@@ -181,7 +181,8 @@ O número só é reservado quando o worker vai enviar, e não quando a API aceit
 
 ### PDF (DANFE)
 
-- O folio desenha o DANFE retrato em Go puro. A família fpdf, ou a maroto construída sobre ela, é a candidata, e a escolha final fica para quem constrói, desde que seja Go puro e mantida.
+- O folio desenha o DANFE retrato com um **gerador de PDF próprio**, sem biblioteca (decisão do dono, 2026-12-03, na mesma linha da C14N própria). O DANFE só precisa de retângulos, linhas, texto e as barras do código de barras. O texto usa as fontes padrão do PDF (Helvetica e Helvetica-Bold, codificação WinAnsi, que cobre os acentos), que não precisam ir embutidas. A quebra de linha das descrições usa a tabela de larguras padrão da Helvetica (AFM). Sem imagens. Se um dia entrar o logo, reavaliar.
+- O PDF gerado é conferido nos testes com uma ferramenta externa (por exemplo, `qpdf --check` ou `pdftotext`), que só roda na máquina de desenvolvimento.
 - O PDF é gerado sob demanda a partir do `nfeProc` gravado, e não é guardado. Ele leva o código de barras CODE-128C da chave, os blocos do layout do Manual de Orientação ao Contribuinte (MOC) e o protocolo.
 - Em homologação, o PDF leva a marca "SEM VALOR FISCAL". Numa nota cancelada, leva "CANCELADA".
 - **Conferência visual:** a etapa do PDF entrega um link para um PDF de verdade, gerado de uma nota de homologação, para o dono do produto comparar com o PDF do programa atual.
@@ -221,7 +222,7 @@ O grupo `infRespTec` (CNPJ, contato, e-mail e telefone de quem fez o sistema) ve
 
 | | Como | A favor | Contra |
 |---|---|---|---|
-| **A (escolhida)** | DANFE desenhado em Go puro dentro do folio | Continua um binário, sem mudar a imagem; o mesmo PDF serve ao beep e ao Cadim | Layout desenhado em coordenadas, mais trabalho na primeira vez |
+| **A (escolhida)** | DANFE desenhado em Go puro dentro do folio, com gerador de PDF próprio | Continua um binário, sem mudar a imagem; o mesmo PDF serve ao beep e ao Cadim | Layout desenhado em coordenadas, mais trabalho na primeira vez |
 | B | HTML com CSS, convertido por Chromium (ou Gotenberg ao lado) | Layout fácil de ajustar | Uns 500 MB de navegador ou um serviço a mais para poucas notas por semana; quebra a imagem `scratch` |
 | C | Cada cliente gera o seu PDF | Nada a fazer no folio | Contra o motivo do folio; o Cadim refaria em Go |
 
@@ -258,7 +259,7 @@ Cada etapa termina em algo que o dono do produto testa.
 
 ## Decisões que ficam para quem constrói
 
-- A biblioteca de PDF em Go puro e a de código de barras, se não vier junto.
+- Como organizar o gerador de PDF próprio e o código de barras CODE-128C (por exemplo, um pacote `internal/platform/pdf` genérico e o DANFE em cima dele).
 - Os nomes dos pacotes novos em `internal/` (por exemplo, `internal/nfe` para a nota emitida e o worker) e em `dfe/` (montagem, autorização, consulta de protocolo, evento de cancelamento, cadastro).
 - O formato exato do JSON e dos erros, seguindo o que a API da consulta já faz.
 - A espera entre as tentativas.
