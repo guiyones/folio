@@ -1,0 +1,189 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+
+	"github.com/guiyones/folio/dfe"
+)
+
+// ufAcronym is the acronym of the supported states, for the emitter file.
+var ufAcronym = map[int]string{41: "PR"}
+
+// Replaced by the tests to point the mode at a fake SEFAZ.
+var (
+	authorizerFor = dfe.AuthorizerFor
+	sefazRootsFn  = sefazRoots
+)
+
+// sefaz runs the read-only queries against the authorizer: the service
+// status and the registration of a CNPJ. Neither issues anything fiscal.
+func sefaz(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(out, "uso: folio sefaz <status|cadastro> --pfx arquivo.pfx [--uf 41] [--amb 2]")
+		if len(args) == 0 {
+			return errors.New("informe o subcomando: status ou cadastro")
+		}
+		return nil
+	}
+
+	sub := args[0]
+	if sub != "status" && sub != "cadastro" {
+		return fmt.Errorf("subcomando %q desconhecido (use status ou cadastro)", sub)
+	}
+
+	flags := flag.NewFlagSet("sefaz "+sub, flag.ContinueOnError)
+	flags.SetOutput(out)
+	pfxPath := flags.String("pfx", "", "arquivo .pfx do certificado A1 (obrigatório)")
+	uf := flags.Int("uf", 41, "código IBGE da UF (41 = PR)")
+	amb := flags.Int("amb", 2, "ambiente: 1 produção, 2 homologação")
+	var cnpj, emitFile *string
+	if sub == "cadastro" {
+		cnpj = flags.String("cnpj", "", "CNPJ consultado (padrão: o do certificado)")
+		emitFile = flags.String("emitente", "", "grava os dados do emitente neste arquivo .json")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil // Parse already printed the options
+		}
+		return err
+	}
+	if *pfxPath == "" {
+		flags.Usage()
+		return errors.New("--pfx é obrigatório")
+	}
+
+	data, err := os.ReadFile(*pfxPath)
+	if err != nil {
+		return fmt.Errorf("lendo o certificado: %w", err)
+	}
+	pass, err := pfxPassword()
+	if err != nil {
+		return err
+	}
+	cert, err := dfe.LoadPFX(data, pass)
+	if err != nil {
+		return err
+	}
+
+	a, err := authorizerFor(*uf, dfe.Env(*amb))
+	if err != nil {
+		return err
+	}
+	roots, err := sefazRootsFn()
+	if err != nil {
+		return err
+	}
+	client, err := dfe.NewClient(cert, dfe.Env(*amb), dfe.WithRootCAs(roots), dfe.WithAuthorizer(a))
+	if err != nil {
+		return err
+	}
+
+	if sub == "status" {
+		r, err := client.StatusServico(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)
+		return nil
+	}
+
+	if *cnpj == "" {
+		*cnpj = cert.CNPJ
+	}
+	return cadastro(ctx, client, *cnpj, *emitFile, ufAcronym[*uf], out)
+}
+
+// cadastro prints what SEFAZ knows about cnpj and, when emitFile is set,
+// saves it as the emitter file.
+func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string, out io.Writer) error {
+	r, err := client.ConsultaCadastro(ctx, cnpj)
+	if err != nil {
+		return err
+	}
+	if len(r.Found) == 0 {
+		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)
+		return nil
+	}
+
+	for _, c := range r.Found {
+		situation := "não habilitado"
+		if c.Situation == "1" {
+			situation = "habilitado"
+		}
+		fmt.Fprintf(out, "%s\nCNPJ %s, IE %s, situação: %s\n%s, %s %s, %s, %s (%d), CEP %s\n",
+			c.Name, c.CNPJ, c.IE, situation, c.Street, c.Number, c.Complement, c.District, c.CityName, c.CityCode, c.CEP)
+	}
+	if emitFile == "" {
+		return nil
+	}
+
+	return writeEmitter(emitFile, emitterFrom(r.Found[0], uf))
+}
+
+// emitterFile is the JSON of the emitter file. CRT, fantasy name and phone
+// are left for the owner to fill in. It matches dfe.Emitter, which replaces
+// it once that type exists.
+type emitterFile struct {
+	CNPJ    string         `json:"cnpj"`
+	Name    string         `json:"name"`
+	Fantasy string         `json:"fantasy"`
+	IE      string         `json:"ie"`
+	CRT     int            `json:"crt"`
+	Address emitterAddress `json:"address"`
+}
+
+type emitterAddress struct {
+	Street     string `json:"street"`
+	Number     string `json:"number"`
+	Complement string `json:"complement"`
+	District   string `json:"district"`
+	CityCode   int    `json:"city_code"`
+	CityName   string `json:"city_name"`
+	UF         string `json:"uf"`
+	CEP        string `json:"cep"`
+	Phone      string `json:"phone"`
+}
+
+func emitterFrom(c dfe.Cadastro, uf string) emitterFile {
+	return emitterFile{
+		CNPJ: c.CNPJ,
+		Name: c.Name,
+		IE:   c.IE,
+		Address: emitterAddress{
+			Street: c.Street, Number: c.Number, Complement: c.Complement, District: c.District,
+			CityCode: c.CityCode, CityName: c.CityName, UF: uf, CEP: c.CEP,
+		},
+	}
+}
+
+// writeEmitter saves e as JSON with 0600, refusing to replace a file that
+// is already there, since the owner may have filled in the empty fields.
+func writeEmitter(path string, e emitterFile) error {
+	data, err := json.MarshalIndent(e, "", "  ")
+	if err != nil {
+		return fmt.Errorf("montando o JSON do emitente: %w", err)
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s já existe; apague-o ou escolha outro nome: %w", path, err)
+	}
+	if err != nil {
+		return fmt.Errorf("criando %s: %w", path, err)
+	}
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		f.Close() // the write error is the one worth reporting
+		return fmt.Errorf("gravando %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("gravando %s: %w", path, err)
+	}
+	return nil
+}

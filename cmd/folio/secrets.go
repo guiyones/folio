@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/guiyones/folio/dfe"
 	"golang.org/x/term"
 )
 
@@ -31,22 +32,22 @@ func pfxPassword() (string, error) {
 	return string(p), nil
 }
 
-// sefazRoots returns the system roots plus the PEM file in FOLIO_SEFAZ_CA,
-// or nil (system roots only) when the variable is empty.
+// sefazRoots returns the system roots plus the ICP-Brasil root, plus the PEM
+// file in FOLIO_SEFAZ_CA when the variable is set.
 func sefazRoots() (*x509.CertPool, error) {
+	roots, err := dfe.ICPBrasilRoots()
+	if err != nil {
+		return nil, err
+	}
+
 	path := os.Getenv("FOLIO_SEFAZ_CA")
 	if path == "" {
-		return nil, nil
+		return roots, nil
 	}
 
 	pem, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("lendo FOLIO_SEFAZ_CA: %w", err)
-	}
-
-	roots, err := x509.SystemCertPool()
-	if err != nil {
-		return nil, fmt.Errorf("lendo as raízes do sistema: %w", err)
 	}
 	if !roots.AppendCertsFromPEM(pem) {
 		return nil, fmt.Errorf("FOLIO_SEFAZ_CA (%s) não tem certificado PEM", path)

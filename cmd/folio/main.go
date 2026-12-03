@@ -16,6 +16,7 @@ modos:
   serve     sobe a API e a varredura
   admin     cadastra clientes, chaves, contas e certificados
   consulta  consulta a SEFAZ uma vez, sem banco (prova de conceito)
+  sefaz     status do serviço e consulta de cadastro na SEFAZ
 
 "folio <modo> -h" mostra as opções de cada modo.
 `
@@ -37,6 +38,8 @@ func main() {
 		err = admin(ctx, os.Args[2:], os.Stdout)
 	case "consulta":
 		err = consulta(ctx, os.Args[2:], os.Stdout)
+	case "sefaz":
+		err = sefaz(ctx, os.Args[2:], os.Stdout)
 	case "-h", "--help", "help":
 		fmt.Fprint(os.Stdout, usage)
 		return
