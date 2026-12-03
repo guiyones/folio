@@ -56,7 +56,7 @@ func nfe(_ context.Context, args []string, out io.Writer) error {
 	if err := readJSON(*notePath, &note); err != nil {
 		return err
 	}
-	respTec, err := dfe.RespTecFromEnv()
+	respTec, err := respTecFromEnv()
 	if err != nil {
 		return err
 	}

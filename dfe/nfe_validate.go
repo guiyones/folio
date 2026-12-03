@@ -3,7 +3,6 @@ package dfe
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -256,29 +255,4 @@ func validateTotals(n NoteInput, add func(string, ...any)) {
 	if tot.PaidCents < tot.NFCents {
 		add("pagamentos (R$ %s) menores que o total da nota (R$ %s)", FormatCents(tot.PaidCents), FormatCents(tot.NFCents))
 	}
-}
-
-// RespTecFromEnv reads the technical contact from FOLIO_RESPTEC_CNPJ,
-// _CONTATO, _EMAIL and _FONE, naming the ones that are missing.
-func RespTecFromEnv() (RespTec, error) {
-	var r RespTec
-	vars := []struct {
-		name string
-		dst  *string
-	}{
-		{"FOLIO_RESPTEC_CNPJ", &r.CNPJ},
-		{"FOLIO_RESPTEC_CONTATO", &r.Contact},
-		{"FOLIO_RESPTEC_EMAIL", &r.Email},
-		{"FOLIO_RESPTEC_FONE", &r.Phone},
-	}
-	var missing []string
-	for _, v := range vars {
-		if *v.dst = strings.TrimSpace(os.Getenv(v.name)); *v.dst == "" {
-			missing = append(missing, v.name)
-		}
-	}
-	if len(missing) > 0 {
-		return RespTec{}, fmt.Errorf("responsável técnico: faltam as variáveis %s", strings.Join(missing, ", "))
-	}
-	return r, nil
 }

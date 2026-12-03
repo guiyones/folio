@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/guiyones/folio/dfe"
 	"golang.org/x/term"
@@ -53,4 +54,29 @@ func sefazRoots() (*x509.CertPool, error) {
 		return nil, fmt.Errorf("FOLIO_SEFAZ_CA (%s) não tem certificado PEM", path)
 	}
 	return roots, nil
+}
+
+// respTecFromEnv reads the technical contact from FOLIO_RESPTEC_CNPJ,
+// _CONTATO, _EMAIL and _FONE, naming the ones that are missing.
+func respTecFromEnv() (dfe.RespTec, error) {
+	var r dfe.RespTec
+	vars := []struct {
+		name string
+		dst  *string
+	}{
+		{"FOLIO_RESPTEC_CNPJ", &r.CNPJ},
+		{"FOLIO_RESPTEC_CONTATO", &r.Contact},
+		{"FOLIO_RESPTEC_EMAIL", &r.Email},
+		{"FOLIO_RESPTEC_FONE", &r.Phone},
+	}
+	var missing []string
+	for _, v := range vars {
+		if *v.dst = strings.TrimSpace(os.Getenv(v.name)); *v.dst == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	if len(missing) > 0 {
+		return dfe.RespTec{}, fmt.Errorf("responsável técnico: faltam as variáveis %s", strings.Join(missing, ", "))
+	}
+	return r, nil
 }
