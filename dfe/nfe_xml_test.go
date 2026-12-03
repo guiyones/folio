@@ -267,3 +267,27 @@ func TestBuildRejectsInvalid(t *testing.T) {
 	}
 	wantProblem(t, p, "CSOSN 101")
 }
+
+func TestBuildRejectsIncompleteRespTec(t *testing.T) {
+	is := exampleIssue(t, Homologation)
+	is.RespTec = RespTec{Contact: "Fulano de Tal", Phone: "41999990000"}
+
+	_, err := Build(is)
+	if err == nil {
+		t.Fatal("built a note without CNPJ and email of the responsável técnico")
+	}
+	if want := "responsável técnico incompleto: falta CNPJ, email"; err.Error() != want {
+		t.Errorf("err = %q, want %q", err, want)
+	}
+}
+
+func TestBuildRejectsUnknownUF(t *testing.T) {
+	is := exampleIssue(t, Homologation)
+	is.Emitter.Address.UF = "XX"
+	is.Note.Recipient.Address.UF = "XX" // same UF, so Validate lets it through
+
+	_, err := Build(is)
+	if err == nil || !strings.Contains(err.Error(), `UF "XX" do emitente inválida`) {
+		t.Errorf("err = %v, want UF \"XX\" do emitente inválida", err)
+	}
+}

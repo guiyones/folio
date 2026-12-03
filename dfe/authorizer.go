@@ -30,13 +30,13 @@ type Authorizer struct {
 	StatusServico, RecepcaoEvento, ConsultaCadastro string
 }
 
-// authorizers maps the IBGE code of each supported state to its acronym and
-// to the hosts of its authorizer. The paths below are the ones of PR; a new
+// authorizers maps the IBGE code of each supported state to the hosts of its
+// authorizer. The paths below are the ones of PR; a new
 // state with other paths needs them here too.
 var authorizers = map[int]struct {
-	sigla, prodHost, homHost string
+	prodHost, homHost string
 }{
-	41: {sigla: "PR", prodHost: "https://nfe.sefa.pr.gov.br", homHost: "https://homologacao.nfe.sefa.pr.gov.br"},
+	ufCodes["PR"]: {prodHost: "https://nfe.sefa.pr.gov.br", homHost: "https://homologacao.nfe.sefa.pr.gov.br"},
 }
 
 // AuthorizerFor returns the authorizer addresses of uf in env. Only PR is
@@ -53,7 +53,7 @@ func AuthorizerFor(uf int, env Env) (Authorizer, error) {
 	}
 	return Authorizer{
 		UF:                uf,
-		Sigla:             st.sigla,
+		Sigla:             siglaOf(uf),
 		Env:               env,
 		Autorizacao:       host + "/nfe/NFeAutorizacao4",
 		RetAutorizacao:    host + "/nfe/NFeRetAutorizacao4",

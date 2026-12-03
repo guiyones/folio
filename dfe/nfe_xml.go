@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -15,15 +16,6 @@ const nsNFe = "http://www.portalfiscal.inf.br/nfe"
 // homologName replaces the recipient's name in homologação, as the MOC
 // requires.
 const homologName = "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL"
-
-// ufCodes maps each state acronym to its IBGE code (cUF).
-var ufCodes = map[string]int{
-	"RO": 11, "AC": 12, "AM": 13, "RR": 14, "PA": 15, "AP": 16, "TO": 17,
-	"MA": 21, "PI": 22, "CE": 23, "RN": 24, "PB": 25, "PE": 26, "AL": 27, "SE": 28, "BA": 29,
-	"MG": 31, "ES": 32, "RJ": 33, "SP": 35,
-	"PR": 41, "SC": 42, "RS": 43,
-	"MS": 50, "MT": 51, "GO": 52, "DF": 53,
-}
 
 // Built is a note ready to sign: its access key, the unsigned <NFe> and the
 // totals it carries.
@@ -39,6 +31,9 @@ type Built struct {
 func Build(is Issue) (Built, error) {
 	if p := Validate(is.Note, is.Emitter); p != nil {
 		return Built{}, fmt.Errorf("nota com problemas: %w", p)
+	}
+	if err := checkRespTec(is.RespTec); err != nil {
+		return Built{}, err
 	}
 	vals, tot, err := Compute(is.Note)
 	if err != nil {
@@ -100,6 +95,23 @@ func SignNFe(b Built, cert *Certificate) ([]byte, error) {
 		return nil, fmt.Errorf("assinando a NF-e %s: %w", b.Key, err)
 	}
 	return signed, nil
+}
+
+// checkRespTec refuses a technical contact with a field missing, naming the
+// fields, instead of writing empty tags that SEFAZ rejects.
+func checkRespTec(r RespTec) error {
+	var missing []string
+	for _, f := range []struct{ name, value string }{
+		{"CNPJ", r.CNPJ}, {"contato", r.Contact}, {"email", r.Email}, {"fone", r.Phone},
+	} {
+		if strings.TrimSpace(f.value) == "" {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 {
+		return errors.New("responsável técnico incompleto: falta " + strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // indIntermed is 0 (no intermediary) for the presence codes that require
