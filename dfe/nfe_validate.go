@@ -141,29 +141,6 @@ func validateTotals(n NoteInput, add func(string, ...any)) {
 	}
 }
 
-// validCNPJ checks the 14 digits and the two check digits.
-func validCNPJ(s string) bool {
-	if !cnpjRE.MatchString(s) {
-		return false
-	}
-	return cnpjDV(s[:12]) == s[12:13] && cnpjDV(s[:13]) == s[13:14]
-}
-
-// cnpjDV returns the check digit that follows digits.
-func cnpjDV(digits string) string {
-	sum, w := 0, 2
-	for i := len(digits) - 1; i >= 0; i-- {
-		sum += int(digits[i]-'0') * w
-		if w++; w > 9 {
-			w = 2
-		}
-	}
-	if r := sum % 11; r >= 2 {
-		return string(rune('0' + 11 - r))
-	}
-	return "0"
-}
-
 // RespTecFromEnv reads the technical contact from FOLIO_RESPTEC_CNPJ,
 // _CONTATO, _EMAIL and _FONE, naming the ones that are missing.
 func RespTecFromEnv() (RespTec, error) {
