@@ -40,6 +40,7 @@ type options struct {
 	endpoints *Endpoints
 	roots     *x509.CertPool
 	timeout   time.Duration
+	auth      *Authorizer
 }
 
 // WithEndpoints replaces the default SEFAZ addresses, for tests.
@@ -53,6 +54,12 @@ func WithRootCAs(roots *x509.CertPool) Option {
 	return func(o *options) { o.roots = roots }
 }
 
+// WithAuthorizer sets the addresses of the state authorizer, used by the
+// emission services (status, cadastro, authorization).
+func WithAuthorizer(a Authorizer) Option {
+	return func(o *options) { o.auth = &a }
+}
+
 // WithTimeout replaces DefaultTimeout.
 func WithTimeout(d time.Duration) Option {
 	return func(o *options) { o.timeout = d }
@@ -64,6 +71,7 @@ type Client struct {
 	cert      *Certificate
 	env       Env
 	endpoints Endpoints
+	auth      *Authorizer
 	http      *http.Client
 }
 
@@ -103,6 +111,7 @@ func NewClient(cert *Certificate, env Env, opts ...Option) (*Client, error) {
 		cert:      cert,
 		env:       env,
 		endpoints: endpoints,
+		auth:      o.auth,
 		http:      &http.Client{Transport: transport, Timeout: o.timeout},
 	}, nil
 }
