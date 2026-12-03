@@ -1,5 +1,5 @@
 # Revisão guiada: docs/superpowers/plans/2026-12-03-folio-emissao.md
-hash: 0828e81e76bf610b6db8e2f4b64c5caeb1156a88
+hash: bd97c064d43acb12deaa82885efae8542f6604a0
 atualizado: 2026-12-03 14:25
 
 1. [ok] As 3 primeiras etapas pelo terminal, sem banco

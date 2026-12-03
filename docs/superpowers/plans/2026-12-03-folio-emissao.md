@@ -76,7 +76,7 @@ folio/
 
 ## Etapa 1: falar com a SEFAZ-PR
 
-### Tarefa 1: endereços do PR, raízes ICP-Brasil, status e cadastro em `dfe`
+### Task 1: endereços do PR, raízes ICP-Brasil, status e cadastro em `dfe`
 
 **Arquivos:**
 - Criar: `dfe/authorizer.go`, `dfe/roots.go`, `dfe/icpbrasil/raiz-v10.pem`, `dfe/status.go`, `dfe/cadastro.go`
@@ -130,7 +130,7 @@ folio/
 
 - [ ] **Passo 6: commit.** `git commit -m "dfe: autorizador do PR, raízes ICP-Brasil, status e cadastro"`
 
-### Tarefa 2: modo `folio sefaz`
+### Task 2: modo `folio sefaz`
 
 **Arquivos:**
 - Criar: `cmd/folio/sefaz.go`, `cmd/folio/sefaz_test.go`
@@ -168,7 +168,7 @@ folio/
 
 ## Etapa 2: montar e assinar uma nota, sem enviar
 
-### Tarefa 3: chave de acesso e números decimais
+### Task 3: chave de acesso e números decimais
 
 **Arquivos:**
 - Criar: `dfe/key.go`, `dfe/decimal.go`
@@ -200,7 +200,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "dfe: chave de acesso e decimais"`
 
-### Tarefa 4: entrada da nota e validação
+### Task 4: entrada da nota e validação
 
 **Arquivos:**
 - Criar: `dfe/nfe_input.go`, `dfe/nfe_validate.go`, `docs/exemplos/emitente.json`, `docs/exemplos/nota.json`
@@ -264,7 +264,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "dfe: entrada da nota e validação"`
 
-### Tarefa 5: a conta (rateio e totais)
+### Task 5: a conta (rateio e totais)
 
 **Arquivos:**
 - Criar: `dfe/nfe_calc.go`
@@ -296,7 +296,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.** `go test ./dfe/`.
 - [ ] **Passo 5: commit.** `git commit -m "dfe: rateio e totais da nota"`
 
-### Tarefa 6: XML do layout 4.00, assinatura e XSD
+### Task 6: XML do layout 4.00, assinatura e XSD
 
 **Arquivos:**
 - Criar: `dfe/nfe_xml.go`, `dfe/testdata/schemas/` (pacote oficial de schemas da NF-e 4.00: `nfe_v4.00.xsd`, `leiauteNFe_v4.00.xsd`, `tiposBasico_v4.00.xsd`, `xmldsig-core-schema_v1.01.xsd` e os que eles importam)
@@ -335,7 +335,7 @@ folio/
 - [ ] **Passo 5: rodar e ver passar.** `go test ./dfe/`.
 - [ ] **Passo 6: commit.** `git commit -m "dfe: XML da NF-e 4.00 assinado e conferido no XSD"`
 
-### Tarefa 7: `folio nfe montar` e a conferência
+### Task 7: `folio nfe montar` e a conferência
 
 **Arquivos:**
 - Criar: `cmd/folio/nfe.go`, `cmd/folio/nfe_test.go`
@@ -369,7 +369,7 @@ folio/
 
 ## Etapa 3: emitir em homologação pelo terminal
 
-### Tarefa 8: autorização, retorno e consulta de protocolo em `dfe`
+### Task 8: autorização, retorno e consulta de protocolo em `dfe`
 
 **Arquivos:**
 - Criar: `dfe/autorizacao.go`, `dfe/protocolo.go`
@@ -420,7 +420,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "dfe: autorização, retorno e consulta de protocolo"`
 
-### Tarefa 9: `folio nfe emitir` e `folio nfe consultar`
+### Task 9: `folio nfe emitir` e `folio nfe consultar`
 
 **Arquivos:**
 - Modificar: `cmd/folio/nfe.go`, `cmd/folio/nfe_test.go`
@@ -459,7 +459,7 @@ folio/
 
 ## Etapa 4: emissão pela API, com fila e numeração
 
-### Tarefa 10: banco, emitente da conta e `admin emitente`
+### Task 10: banco, emitente da conta e `admin emitente`
 
 **Arquivos:**
 - Modificar: `internal/platform/db/sql/migrate.sql` (versão 1.03), `internal/account/account.go`, `internal/account/store.go`, `internal/account/lock.go` (`Claim` e `CanScan` respeitam `scan_enabled`), `cmd/folio/admin.go`
@@ -509,7 +509,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "emit: emitente da conta e consulta desligável"`
 
-### Tarefa 11: a tabela das notas emitidas
+### Task 11: a tabela das notas emitidas
 
 **Arquivos:**
 - Modificar: `internal/platform/db/sql/migrate.sql` (na mesma 1.03, se a Tarefa 10 ainda não foi para nenhum banco compartilhado; se foi, numa 1.04)
@@ -587,7 +587,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "emit: notas emitidas, idempotência e reserva de número"`
 
-### Tarefa 12: o worker
+### Task 12: o worker
 
 **Arquivos:**
 - Criar: `internal/emit/worker.go`
@@ -647,7 +647,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "emit: worker com tentativas, verificação e bloqueio"`
 
-### Tarefa 13: API da emissão, `serve` e atalhos de terminal
+### Task 13: API da emissão, `serve` e atalhos de terminal
 
 **Arquivos:**
 - Modificar: `internal/httpapi/openapi.yaml`, `internal/httpapi/httpapi.go` (`Deps` ganha `Emit *emit.Store`), `cmd/folio/serve.go` (sobe o worker, com `--no-emit`, e exige `FOLIO_RESPTEC_*`), `cmd/folio/admin.go` (`nfe-retry --nfe <id>`)
@@ -706,7 +706,7 @@ folio/
 
 ## Etapa 5: PDF
 
-### Tarefa 14: gerador de PDF próprio
+### Task 14: gerador de PDF próprio
 
 **Arquivos:**
 - Criar: `internal/platform/pdf/pdf.go`, `internal/platform/pdf/fonts.go`, `internal/platform/pdf/winansi.go`
@@ -747,7 +747,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.**
 - [ ] **Passo 5: commit.** `git commit -m "pdf: gerador mínimo próprio com Helvetica"`
 
-### Tarefa 15: DANFE
+### Task 15: DANFE
 
 **Arquivos:**
 - Criar: `internal/danfe/parse.go`, `internal/danfe/code128.go`, `internal/danfe/danfe.go`, `docs/exemplos/nota-longa.json` (60 itens)
@@ -809,7 +809,7 @@ folio/
 
 ## Etapa 6: cancelamento
 
-### Tarefa 16: evento de cancelamento em `dfe`
+### Task 16: evento de cancelamento em `dfe`
 
 **Arquivos:**
 - Criar: `dfe/cancel.go`
@@ -834,7 +834,7 @@ folio/
 - [ ] **Passo 4: rodar e ver passar.** `go test ./dfe/`, inclusive os testes de Ciência.
 - [ ] **Passo 5: commit.** `git commit -m "dfe: evento de cancelamento"`
 
-### Tarefa 17: cancelamento pela API e pelo worker
+### Task 17: cancelamento pela API e pelo worker
 
 **Arquivos:**
 - Modificar: `internal/platform/db/sql/migrate.sql` (versão nova), `internal/emit/store.go`, `internal/emit/worker.go`, `internal/httpapi/openapi.yaml`, `internal/httpapi/nfe.go`, `zarf/scripts/nfe.sh`
@@ -890,7 +890,7 @@ folio/
 
 ## Etapa 7: produção
 
-### Tarefa 18: conferência para produção e primeira nota real
+### Task 18: conferência para produção e primeira nota real
 
 **Arquivos:**
 - Criar: `docs/producao-emissao.md` (passo a passo curto, para o dono)
