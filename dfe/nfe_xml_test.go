@@ -302,3 +302,12 @@ func TestBuildRejectsUnknownEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildRejectsInvalidRespTecCNPJ(t *testing.T) {
+	is := exampleIssue(t, Homologation)
+	is.RespTec.CNPJ = "11222333000182"
+	_, err := Build(is)
+	if err == nil || !strings.Contains(err.Error(), "responsável técnico: CNPJ inválido") {
+		t.Fatalf("err = %v, want responsável técnico: CNPJ inválido", err)
+	}
+}

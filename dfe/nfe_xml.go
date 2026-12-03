@@ -118,6 +118,9 @@ func checkRespTec(r RespTec) error {
 
 	var p Problems
 	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+	if !validCNPJ(r.CNPJ) {
+		add("responsável técnico: CNPJ inválido")
+	}
 	checkText("responsável técnico: contato", r.Contact, 2, 60, add)
 	checkText("responsável técnico: email", r.Email, 6, 60, add)
 	if p != nil {

@@ -60,6 +60,7 @@ func Validate(n NoteInput, e Emitter) Problems {
 	}
 	checkText("emitente: nome", e.Name, 2, 60, add)
 	checkText("emitente: nome fantasia", e.Fantasy, 1, 60, add)
+	checkIE("emitente", e.IE, add)
 	checkAddress("emitente", e.Address, add)
 
 	r := n.Recipient
@@ -69,8 +70,13 @@ func Validate(n NoteInput, e Emitter) Problems {
 	checkText("destinatário: nome", r.Name, 2, 60, add)
 	checkText("destinatário: e-mail", r.Email, 1, 60, add)
 	checkAddress("destinatário", r.Address, add)
-	if r.IE == "" {
+	switch {
+	case r.IE == "":
 		add("destinatário sem IE: venda a não contribuinte ainda não suportada")
+	case strings.EqualFold(strings.TrimSpace(r.IE), "ISENTO"):
+		add("destinatário precisa ser contribuinte com IE")
+	default:
+		checkIE("destinatário", r.IE, add)
 	}
 	if r.Address.UF != e.Address.UF {
 		add("venda para outra UF ainda não suportada")
@@ -94,11 +100,24 @@ func Validate(n NoteInput, e Emitter) Problems {
 	if m := n.Transport.Mode; m == nil || !slices.Contains(modFreteOK, *m) {
 		add("transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)")
 	}
+	if c := n.Transport.CarrierCNPJ; c != "" && !validCNPJ(c) {
+		add("CNPJ do transportador inválido")
+	}
 	checkText("transporte: nome do transportador", n.Transport.CarrierName, 2, 60, add)
 	validatePayments(n.Payments, add)
 	checkText("informações complementares", n.Extra, 1, 5000, add)
 	validateTotals(n, add)
 	return p
+}
+
+// checkIE reports an IE that is not 2 to 14 digits (TIeDestNaoIsento).
+func checkIE(who, ie string, add func(string, ...any)) {
+	switch {
+	case ie != "" && !allDigits(ie):
+		add("IE do %s deve ter só números", who)
+	case len(ie) < 2 || len(ie) > 14:
+		add("IE do %s deve ter de 2 a 14 dígitos", who)
+	}
 }
 
 // notNegative reports the discount, freight, insurance and other expenses

@@ -99,6 +99,13 @@ func TestValidateRules(t *testing.T) {
 		{"NoPaymentWithAmount", func(n *NoteInput, e *Emitter) { n.Payments = []Payment{{Kind: "90", AmountCents: 4825}} }, `pagamento 1: "sem pagamento" não pode ter valor`},
 		{"Origin", func(n *NoteInput, e *Emitter) { n.Items[2].Origin = 9 }, "item 3: origem 9 inválida (0 a 8)"},
 		{"OriginNegative", func(n *NoteInput, e *Emitter) { n.Items[0].Origin = -1 }, "item 1: origem -1 inválida (0 a 8)"},
+		{"RecipientIEIsento", func(n *NoteInput, e *Emitter) { n.Recipient.IE = "ISENTO" }, "destinatário precisa ser contribuinte com IE"},
+		{"RecipientIELetters", func(n *NoteInput, e *Emitter) { n.Recipient.IE = "90.123.456-7" }, "IE do destinatário deve ter só números"},
+		{"RecipientIEShort", func(n *NoteInput, e *Emitter) { n.Recipient.IE = "1" }, "IE do destinatário deve ter de 2 a 14 dígitos"},
+		{"RecipientIELong", func(n *NoteInput, e *Emitter) { n.Recipient.IE = "123456789012345" }, "IE do destinatário deve ter de 2 a 14 dígitos"},
+		{"EmitterIELetters", func(n *NoteInput, e *Emitter) { e.IE = "ISENTO" }, "IE do emitente deve ter só números"},
+		{"EmitterIEEmpty", func(n *NoteInput, e *Emitter) { e.IE = "" }, "IE do emitente deve ter de 2 a 14 dígitos"},
+		{"CarrierCNPJ", func(n *NoteInput, e *Emitter) { n.Transport.CarrierCNPJ = "11222333000182" }, "CNPJ do transportador inválido"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {
@@ -129,6 +136,7 @@ func TestValidateAccepted(t *testing.T) {
 			}
 		}},
 		{"NoPaymentZero", func(n *NoteInput, e *Emitter) { n.Payments = []Payment{{Kind: "90"}} }},
+		{"CarrierCNPJValid", func(n *NoteInput, e *Emitter) { n.Transport.CarrierCNPJ = "12345678000195" }},
 		{"CST49", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "49", "49" }},
 	}
 	for _, tt := range tests {
