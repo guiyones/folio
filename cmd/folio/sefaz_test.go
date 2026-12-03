@@ -130,7 +130,7 @@ func TestSefazCadastroNotFound(t *testing.T) {
 		wantErr  string
 	}{
 		{name: "query", wantErr: "nenhum cadastro encontrado"},
-		{name: "emitente", emitente: true, wantErr: "nenhum cadastro encontrado; o emitente.json não foi gravado"},
+		{name: "emitente", emitente: true, wantErr: "nenhum cadastro encontrado; emitente.json não foi gravado"},
 	}
 
 	for _, tt := range tests {
@@ -205,12 +205,12 @@ func TestSefazCadastroEmitenteNeedsOneEnabledIE(t *testing.T) {
 		{
 			name:    "none-enabled",
 			body:    cadXML(infCad("1111111111", "0")),
-			wantErr: "nenhuma IE habilitada; o emitente.json não foi gravado",
+			wantErr: "nenhuma IE habilitada; emitente.json não foi gravado",
 		},
 		{
 			name:    "two-enabled",
 			body:    cadXML(infCad("1111111111", "1"), infCad("2222222222", "1")),
-			wantErr: "2 IEs habilitadas (1111111111, 2222222222); o emitente.json não foi gravado",
+			wantErr: "2 IEs habilitadas (1111111111, 2222222222); emitente.json não foi gravado",
 		},
 		{
 			name:   "one-enabled-among-others",

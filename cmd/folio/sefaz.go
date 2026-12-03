@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/guiyones/folio/dfe"
@@ -114,7 +115,7 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 	if len(r.Found) == 0 {
 		fmt.Fprintf(out, "cStat %s: %s\n", r.CStat, r.Motivo)
 		if emitFile != "" {
-			return errors.New("nenhum cadastro encontrado; o emitente.json não foi gravado")
+			return fmt.Errorf("nenhum cadastro encontrado; %s não foi gravado", filepath.Base(emitFile))
 		}
 		return errors.New("nenhum cadastro encontrado")
 	}
@@ -139,7 +140,7 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 	}
 	switch len(enabled) {
 	case 0:
-		return errors.New("nenhuma IE habilitada; o emitente.json não foi gravado")
+		return fmt.Errorf("nenhuma IE habilitada; %s não foi gravado", filepath.Base(emitFile))
 	case 1:
 		return writeEmitter(emitFile, emitterFrom(enabled[0], uf))
 	default:
@@ -147,7 +148,7 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 		for i, c := range enabled {
 			ies[i] = c.IE
 		}
-		return fmt.Errorf("%d IEs habilitadas (%s); o emitente.json não foi gravado", len(enabled), strings.Join(ies, ", "))
+		return fmt.Errorf("%d IEs habilitadas (%s); %s não foi gravado", len(enabled), strings.Join(ies, ", "), filepath.Base(emitFile))
 	}
 }
 
