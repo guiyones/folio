@@ -4,7 +4,7 @@
 // on 13/11/2026 at the Portal da NF-e (Documentos > Esquemas XML), downloaded
 // on 03/12/2026. Its IBS/CBS groups are optional; folio does not send them.
 
-package dfe
+package dfe_test
 
 import (
 	"bytes"
@@ -19,45 +19,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
 )
 
 const schemaNFe = "testdata/schemas/nfe_v4.00.xsd"
 
-// exampleIssue is docs/exemplos/nota.json issued by docs/exemplos/emitente.json.
-func exampleIssue(t *testing.T, env Env) Issue {
-	t.Helper()
-	n, e := loadExample(t)
-	return Issue{
-		Env:     env,
-		Emitter: e,
-		Serie:   1,
-		Numero:  123,
-		CNF:     12345678,
-		At:      time.Date(2026, 12, 3, 13, 30, 0, 0, time.UTC),
-		Note:    n,
-		RespTec: RespTec{CNPJ: "11222333000181", Contact: "Fulano de Tal", Email: "suporte@example.com", Phone: "41999990000"},
-	}
-}
-
-func testCert(t *testing.T, cnpj string) *Certificate {
+func testCert(t *testing.T, cnpj string) *dfe.Certificate {
 	t.Helper()
 	pfx, pass := dfetest.NewCert(t, cnpj, time.Now().AddDate(1, 0, 0))
-	c, err := LoadPFX(pfx, pass)
+	c, err := dfe.LoadPFX(pfx, pass)
 	if err != nil {
 		t.Fatalf("load pfx: %v", err)
 	}
 	return c
 }
 
-func buildSigned(t *testing.T, is Issue) (Built, []byte, *Certificate) {
+func buildSigned(t *testing.T, is dfe.Issue) (dfe.Built, []byte, *dfe.Certificate) {
 	t.Helper()
-	b, err := Build(is)
+	b, err := dfe.Build(is)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
 	cert := testCert(t, is.Emitter.CNPJ)
-	signed, err := SignNFe(b, cert)
+	signed, err := dfe.SignNFe(b, cert)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -129,7 +114,7 @@ func cents(t *testing.T, s string) int64 {
 }
 
 func TestBuildPassesXSD(t *testing.T) {
-	_, signed, _ := buildSigned(t, exampleIssue(t, Homologation))
+	_, signed, _ := buildSigned(t, exampleIssue(t, dfe.Homologation))
 	checkXSD(t, signed)
 }
 
@@ -138,7 +123,7 @@ func TestBuildSignatureXmlsec(t *testing.T) {
 	if err != nil {
 		t.Skip("xmlsec1 não instalado")
 	}
-	_, signed, cert := buildSigned(t, exampleIssue(t, Homologation))
+	_, signed, cert := buildSigned(t, exampleIssue(t, dfe.Homologation))
 
 	dir := t.TempDir()
 	doc := filepath.Join(dir, "nfe.xml")
@@ -169,13 +154,13 @@ func TestBuildSignatureXmlsec(t *testing.T) {
 
 func TestBuildHomologacaoName(t *testing.T) {
 	for _, tc := range []struct {
-		env  Env
+		env  dfe.Env
 		want string
 	}{
-		{Homologation, "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL"},
-		{Production, "Mercado Modelo Ltda"},
+		{dfe.Homologation, "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL"},
+		{dfe.Production, "Mercado Modelo Ltda"},
 	} {
-		b, err := Build(exampleIssue(t, tc.env))
+		b, err := dfe.Build(exampleIssue(t, tc.env))
 		if err != nil {
 			t.Fatalf("build: %v", err)
 		}
@@ -186,7 +171,7 @@ func TestBuildHomologacaoName(t *testing.T) {
 }
 
 func TestBuildTotals(t *testing.T) {
-	is := exampleIssue(t, Homologation)
+	is := exampleIssue(t, dfe.Homologation)
 	is.Note.Presence = 9
 	is.Note.DiscountCents = 100
 	is.Note.Items[1].DiscountCents = 50
@@ -195,7 +180,7 @@ func TestBuildTotals(t *testing.T) {
 	b, signed, _ := buildSigned(t, is)
 	p := parseNFe(t, b.XML)
 
-	if got, want := p.Inf.Total.ICMSTot.VNF, FormatCents(b.Totals.NFCents); got != want {
+	if got, want := p.Inf.Total.ICMSTot.VNF, dfe.FormatCents(b.Totals.NFCents); got != want {
 		t.Errorf("vNF = %s, want %s", got, want)
 	}
 	var sum int64
@@ -205,7 +190,7 @@ func TestBuildTotals(t *testing.T) {
 	if total := cents(t, p.Inf.Total.ICMSTot.VDesc); sum != total || total != 150 {
 		t.Errorf("item vDesc sum to %d, total vDesc is %d, want 150", sum, total)
 	}
-	if got, want := p.Inf.Pag.VTroco, FormatCents(b.Totals.ChangeCents); got != want || b.Totals.ChangeCents == 0 {
+	if got, want := p.Inf.Pag.VTroco, dfe.FormatCents(b.Totals.ChangeCents); got != want || b.Totals.ChangeCents == 0 {
 		t.Errorf("vTroco = %q, want %q (non-zero)", got, want)
 	}
 	if p.Inf.Ide.IndIntermed != "0" {
@@ -215,7 +200,7 @@ func TestBuildTotals(t *testing.T) {
 }
 
 func TestBuildCSOSN500AndPISNT(t *testing.T) {
-	is := exampleIssue(t, Homologation)
+	is := exampleIssue(t, dfe.Homologation)
 	is.Note.Items[0].CSOSN = "500"
 	is.Note.Items[0].CEST = "0100100"
 	is.Note.Items[0].PISCST = "07"
@@ -239,7 +224,7 @@ func TestBuildCSOSN500AndPISNT(t *testing.T) {
 }
 
 func TestBuildKeyMatchesId(t *testing.T) {
-	b, err := Build(exampleIssue(t, Homologation))
+	b, err := dfe.Build(exampleIssue(t, dfe.Homologation))
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -259,11 +244,11 @@ func TestBuildKeyMatchesId(t *testing.T) {
 }
 
 func TestBuildRejectsInvalid(t *testing.T) {
-	is := exampleIssue(t, Homologation)
+	is := exampleIssue(t, dfe.Homologation)
 	is.Note.Items[0].CSOSN = "101"
 
-	_, err := Build(is)
-	var p Problems
+	_, err := dfe.Build(is)
+	var p dfe.Problems
 	if !errors.As(err, &p) {
 		t.Fatalf("err = %v, want Problems", err)
 	}
@@ -271,10 +256,10 @@ func TestBuildRejectsInvalid(t *testing.T) {
 }
 
 func TestBuildRejectsIncompleteRespTec(t *testing.T) {
-	is := exampleIssue(t, Homologation)
-	is.RespTec = RespTec{Contact: "Fulano de Tal", Phone: "41999990000"}
+	is := exampleIssue(t, dfe.Homologation)
+	is.RespTec = dfe.RespTec{Contact: "Fulano de Tal", Phone: "41999990000"}
 
-	_, err := Build(is)
+	_, err := dfe.Build(is)
 	if err == nil {
 		t.Fatal("built a note without CNPJ and email of the responsável técnico")
 	}
@@ -284,19 +269,19 @@ func TestBuildRejectsIncompleteRespTec(t *testing.T) {
 }
 
 func TestBuildRejectsUnknownUF(t *testing.T) {
-	is := exampleIssue(t, Homologation)
+	is := exampleIssue(t, dfe.Homologation)
 	is.Emitter.Address.UF = "XX"
 	is.Note.Recipient.Address.UF = "XX" // same UF, so Validate lets it through
 
-	_, err := Build(is)
+	_, err := dfe.Build(is)
 	if err == nil || !strings.Contains(err.Error(), `UF "XX" do emitente inválida`) {
 		t.Errorf("err = %v, want UF \"XX\" do emitente inválida", err)
 	}
 }
 
 func TestBuildRejectsUnknownEnv(t *testing.T) {
-	for _, env := range []Env{0, 3} {
-		_, err := Build(exampleIssue(t, env))
+	for _, env := range []dfe.Env{0, 3} {
+		_, err := dfe.Build(exampleIssue(t, env))
 		if err == nil || !strings.Contains(err.Error(), "ambiente "+strconv.Itoa(int(env))+" inválido") {
 			t.Errorf("env %d: err = %v, want ambiente %d inválido", env, err, env)
 		}
@@ -304,9 +289,9 @@ func TestBuildRejectsUnknownEnv(t *testing.T) {
 }
 
 func TestBuildRejectsInvalidRespTecCNPJ(t *testing.T) {
-	is := exampleIssue(t, Homologation)
+	is := exampleIssue(t, dfe.Homologation)
 	is.RespTec.CNPJ = "11222333000182"
-	_, err := Build(is)
+	_, err := dfe.Build(is)
 	if err == nil || !strings.Contains(err.Error(), "responsável técnico: CNPJ inválido") {
 		t.Fatalf("err = %v, want responsável técnico: CNPJ inválido", err)
 	}
@@ -314,27 +299,27 @@ func TestBuildRejectsInvalidRespTecCNPJ(t *testing.T) {
 
 func TestBuildRejectsReservedSerie(t *testing.T) {
 	for _, serie := range []int{890, 920, 999} {
-		is := exampleIssue(t, Homologation)
+		is := exampleIssue(t, dfe.Homologation)
 		is.Serie = serie
-		_, err := Build(is)
+		_, err := dfe.Build(is)
 		if err == nil || !strings.Contains(err.Error(), "série 890 a 999 é reservada") {
 			t.Errorf("série %d: err = %v, want série 890 a 999 é reservada", serie, err)
 		}
 	}
-	is := exampleIssue(t, Homologation)
+	is := exampleIssue(t, dfe.Homologation)
 	is.Serie = 889
-	if _, err := Build(is); err != nil {
+	if _, err := dfe.Build(is); err != nil {
 		t.Errorf("série 889: %v", err)
 	}
 }
 
 func TestSignNFeRejectsOtherCNPJ(t *testing.T) {
-	b, err := Build(exampleIssue(t, Homologation))
+	b, err := dfe.Build(exampleIssue(t, dfe.Homologation))
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
 
-	_, err = SignNFe(b, testCert(t, "12345678000195"))
+	_, err = dfe.SignNFe(b, testCert(t, "12345678000195"))
 	want := "assinando a NF-e " + b.Key + ": o certificado é de 12345678000195, mas a nota é do CNPJ 11222333000181"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
@@ -342,16 +327,16 @@ func TestSignNFeRejectsOtherCNPJ(t *testing.T) {
 }
 
 func TestSignNFeRejectsBadInput(t *testing.T) {
-	b, err := Build(exampleIssue(t, Homologation))
+	b, err := dfe.Build(exampleIssue(t, dfe.Homologation))
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	if _, err := SignNFe(b, nil); err == nil || !strings.Contains(err.Error(), "certificado ausente") {
+	if _, err := dfe.SignNFe(b, nil); err == nil || !strings.Contains(err.Error(), "certificado ausente") {
 		t.Errorf("nil cert: err = %v", err)
 	}
 	short := b
 	short.Key = b.Key[:20]
-	if _, err := SignNFe(short, testCert(t, "11222333000181")); err == nil || !strings.Contains(err.Error(), "chave com 20 dígitos") {
+	if _, err := dfe.SignNFe(short, testCert(t, "11222333000181")); err == nil || !strings.Contains(err.Error(), "chave com 20 dígitos") {
 		t.Errorf("short key: err = %v", err)
 	}
 }

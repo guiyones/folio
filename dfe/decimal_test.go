@@ -8,15 +8,6 @@ import (
 	"github.com/guiyones/folio/dfe"
 )
 
-func mustDec(t *testing.T, s string) dfe.Decimal {
-	t.Helper()
-	d, err := dfe.ParseDecimal(s, 4)
-	if err != nil {
-		t.Fatalf("ParseDecimal(%q): %v", s, err)
-	}
-	return d
-}
-
 func TestParseDecimal(t *testing.T) {
 	for in, want := range map[string]string{"10": "10.0000", "10.5": "10.5000", "0.0050": "0.0050"} {
 		if got := mustDec(t, in).String(4); got != want {

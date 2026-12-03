@@ -1,27 +1,22 @@
-package dfe
+package dfe_test
 
-import "testing"
+import (
+	"testing"
 
-func mustDec(t *testing.T, s string) Decimal {
-	t.Helper()
-	d, err := ParseDecimal(s, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return d
-}
+	"github.com/guiyones/folio/dfe"
+)
 
 // itemOf builds an item worth cents (quantity 1).
-func itemOf(t *testing.T, price string) Item {
-	return Item{Qty: mustDec(t, "1"), UnitPrice: mustDec(t, price)}
+func itemOf(t *testing.T, price string) dfe.Item {
+	return dfe.Item{Qty: mustDec(t, "1"), UnitPrice: mustDec(t, price)}
 }
 
 func TestComputeSimple(t *testing.T) {
-	n := NoteInput{Items: []Item{
+	n := dfe.NoteInput{Items: []dfe.Item{
 		{Qty: mustDec(t, "2"), UnitPrice: mustDec(t, "10.00")},
 		{Qty: mustDec(t, "1"), UnitPrice: mustDec(t, "5.50")},
 	}}
-	_, tot, err := Compute(n)
+	_, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,8 +26,8 @@ func TestComputeSimple(t *testing.T) {
 }
 
 func TestComputeRateioRemainder(t *testing.T) {
-	n := NoteInput{DiscountCents: 100, Items: []Item{itemOf(t, "10"), itemOf(t, "10"), itemOf(t, "10")}}
-	vals, tot, err := Compute(n)
+	n := dfe.NoteInput{DiscountCents: 100, Items: []dfe.Item{itemOf(t, "10"), itemOf(t, "10"), itemOf(t, "10")}}
+	vals, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +38,8 @@ func TestComputeRateioRemainder(t *testing.T) {
 }
 
 func TestComputeRateioProportional(t *testing.T) {
-	n := NoteInput{FreightCents: 1000, Items: []Item{itemOf(t, "30"), itemOf(t, "10")}}
-	vals, tot, err := Compute(n)
+	n := dfe.NoteInput{FreightCents: 1000, Items: []dfe.Item{itemOf(t, "30"), itemOf(t, "10")}}
+	vals, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +54,8 @@ func TestComputeRateioProportional(t *testing.T) {
 func TestComputeItemLevelAddsOnTop(t *testing.T) {
 	a := itemOf(t, "10")
 	a.DiscountCents = 50
-	n := NoteInput{DiscountCents: 100, Items: []Item{a, itemOf(t, "10")}}
-	vals, tot, err := Compute(n)
+	n := dfe.NoteInput{DiscountCents: 100, Items: []dfe.Item{a, itemOf(t, "10")}}
+	vals, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +70,8 @@ func TestComputeRateioLargestRemainder(t *testing.T) {
 		n.Items[i].Qty, n.Items[i].UnitPrice = mustDec(t, "1"), mustDec(t, price)
 	}
 	n.DiscountCents = 2000
-	n.Payments = []Payment{{Kind: "01", AmountCents: 1}}
-	vals, tot, err := Compute(n)
+	n.Payments = []dfe.Payment{{Kind: "01", AmountCents: 1}}
+	vals, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +79,7 @@ func TestComputeRateioLargestRemainder(t *testing.T) {
 	if got[0] != 1000 || got[1] != 999 || got[2] != 1 || tot.DiscountCents != 2000 {
 		t.Fatalf("descontos %v, total %d; quer [1000 999 1]", got, tot.DiscountCents)
 	}
-	if p := Validate(n, e); p != nil {
+	if p := dfe.Validate(n, e); p != nil {
 		t.Fatalf("problemas: %v", p)
 	}
 }
@@ -93,24 +88,24 @@ func TestComputeRateioLargestRemainder(t *testing.T) {
 // up, so a discount only exceeds an item when it exceeds the whole note.
 func TestComputeDiscountOverItem(t *testing.T) {
 	n, e := loadExample(t)
-	n.Items = []Item{itemOf(t, "99.00"), itemOf(t, "0.50")}
+	n.Items = []dfe.Item{itemOf(t, "99.00"), itemOf(t, "0.50")}
 	n.DiscountCents = 10000
-	vals, _, err := Compute(n)
+	vals, _, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if vals[0].DiscountCents <= vals[0].ProdCents {
 		t.Fatalf("esperava desconto maior que o item: %+v", vals)
 	}
-	wantProblem(t, Validate(n, e), "desconto maior que o valor do item 1")
+	wantProblem(t, dfe.Validate(n, e), "desconto maior que o valor do item 1")
 }
 
 func TestComputeChange(t *testing.T) {
-	n := NoteInput{
-		Items:    []Item{{Qty: mustDec(t, "2"), UnitPrice: mustDec(t, "10.00")}, itemOf(t, "5.50")},
-		Payments: []Payment{{Kind: "01", AmountCents: 3000}},
+	n := dfe.NoteInput{
+		Items:    []dfe.Item{{Qty: mustDec(t, "2"), UnitPrice: mustDec(t, "10.00")}, itemOf(t, "5.50")},
+		Payments: []dfe.Payment{{Kind: "01", AmountCents: 3000}},
 	}
-	_, tot, err := Compute(n)
+	_, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +115,8 @@ func TestComputeChange(t *testing.T) {
 }
 
 func TestComputeNoPaymentKind90(t *testing.T) {
-	n := NoteInput{Items: []Item{itemOf(t, "10")}, Payments: []Payment{{Kind: "90"}}}
-	_, tot, err := Compute(n)
+	n := dfe.NoteInput{Items: []dfe.Item{itemOf(t, "10")}, Payments: []dfe.Payment{{Kind: "90"}}}
+	_, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,11 +126,11 @@ func TestComputeNoPaymentKind90(t *testing.T) {
 }
 
 func TestComputePaidCents(t *testing.T) {
-	n := NoteInput{
-		Items:    []Item{itemOf(t, "25.50")},
-		Payments: []Payment{{Kind: "01", AmountCents: 2000}, {Kind: "17", AmountCents: 1000}},
+	n := dfe.NoteInput{
+		Items:    []dfe.Item{itemOf(t, "25.50")},
+		Payments: []dfe.Payment{{Kind: "01", AmountCents: 2000}, {Kind: "17", AmountCents: 1000}},
 	}
-	_, tot, err := Compute(n)
+	_, tot, err := dfe.Compute(n)
 	if err != nil {
 		t.Fatal(err)
 	}
