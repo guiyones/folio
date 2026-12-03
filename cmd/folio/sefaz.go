@@ -14,9 +14,6 @@ import (
 	"github.com/guiyones/folio/dfe"
 )
 
-// ufAcronym is the acronym of the supported states, for the emitter file.
-var ufAcronym = map[int]string{41: "PR"}
-
 // Replaced by the tests to point the mode at a fake SEFAZ.
 var (
 	authorizerFor = dfe.AuthorizerFor
@@ -104,7 +101,7 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 	if *cnpj == "" {
 		*cnpj = cert.CNPJ
 	}
-	return cadastro(ctx, client, *cnpj, *emitFile, ufAcronym[*uf], out)
+	return cadastro(ctx, client, *cnpj, *emitFile, a.Sigla, out)
 }
 
 // cadastro prints what SEFAZ knows about cnpj and, when emitFile is set,

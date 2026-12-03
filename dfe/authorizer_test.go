@@ -21,7 +21,7 @@ func TestAuthorizerForPR(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hom: %v", err)
 	}
-	if hom.Autorizacao != "https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4" || hom.UF != 41 || hom.Env != dfe.Homologation {
+	if hom.Autorizacao != "https://homologacao.nfe.sefa.pr.gov.br/nfe/NFeAutorizacao4" || hom.UF != 41 || hom.Sigla != "PR" || hom.Env != dfe.Homologation {
 		t.Errorf("hom = %+v", hom)
 	}
 	prod, err := dfe.AuthorizerFor(41, dfe.Production)

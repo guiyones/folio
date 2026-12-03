@@ -33,13 +33,12 @@ func (c *Client) ConsultaCadastro(ctx context.Context, cnpj string) (CadastroRes
 	if !cnpjRE.MatchString(cnpj) {
 		return CadastroResult{}, fmt.Errorf("CNPJ %q precisa ter 14 dígitos", cnpj)
 	}
-	sigla, ok := ufSigla[c.auth.UF]
-	if !ok {
-		return CadastroResult{}, fmt.Errorf("UF %d: %w", c.auth.UF, ErrUFNotSupported)
+	if c.auth.Sigla == "" {
+		return CadastroResult{}, fmt.Errorf("UF %d sem sigla no autorizador: %w", c.auth.UF, ErrUFNotSupported)
 	}
 
 	msg := fmt.Sprintf(`<ConsCad xmlns="http://www.portalfiscal.inf.br/nfe" versao="2.00"><infCons>`+
-		`<xServ>CONS-CAD</xServ><UF>%s</UF><CNPJ>%s</CNPJ></infCons></ConsCad>`, sigla, cnpj)
+		`<xServ>CONS-CAD</xServ><UF>%s</UF><CNPJ>%s</CNPJ></infCons></ConsCad>`, c.auth.Sigla, cnpj)
 	body := `<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/CadConsultaCadastro4">` + msg + `</nfeDadosMsg>`
 
 	data, err := c.call(ctx, c.auth.ConsultaCadastro, cadastroAction, []byte(body))

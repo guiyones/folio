@@ -20,31 +20,40 @@ var ErrNoAuthorizer = errors.New("cliente sem endereços do autorizador (use Wit
 // events the recipient sends, such as the Ciência, and NFeDistribuicaoDFe go
 // to the Ambiente Nacional instead, in Endpoints.
 //
-// UF is the IBGE code of the state, sent as cUF in the messages, and Env the
-// environment the addresses belong to.
+// UF is the IBGE code of the state, sent as cUF in the messages, Sigla its
+// acronym ("PR"), and Env the environment the addresses belong to.
 type Authorizer struct {
 	UF                                              int
+	Sigla                                           string
 	Env                                             Env
 	Autorizacao, RetAutorizacao, ConsultaProtocolo  string
 	StatusServico, RecepcaoEvento, ConsultaCadastro string
 }
 
-// ufSigla maps the IBGE code of the supported states to their acronym.
-var ufSigla = map[int]string{41: "PR"}
+// authorizers maps the IBGE code of each supported state to its acronym and
+// to the hosts of its authorizer. The paths below are the ones of PR; a new
+// state with other paths needs them here too.
+var authorizers = map[int]struct {
+	sigla, prodHost, homHost string
+}{
+	41: {sigla: "PR", prodHost: "https://nfe.sefa.pr.gov.br", homHost: "https://homologacao.nfe.sefa.pr.gov.br"},
+}
 
 // AuthorizerFor returns the authorizer addresses of uf in env. Only PR is
 // supported for now.
 func AuthorizerFor(uf int, env Env) (Authorizer, error) {
-	if uf != 41 {
+	st, ok := authorizers[uf]
+	if !ok {
 		return Authorizer{}, fmt.Errorf("UF %d: %w", uf, ErrUFNotSupported)
 	}
 
-	host := "https://nfe.sefa.pr.gov.br"
+	host := st.prodHost
 	if env != Production {
-		host = "https://homologacao.nfe.sefa.pr.gov.br"
+		host = st.homHost
 	}
 	return Authorizer{
 		UF:                uf,
+		Sigla:             st.sigla,
 		Env:               env,
 		Autorizacao:       host + "/nfe/NFeAutorizacao4",
 		RetAutorizacao:    host + "/nfe/NFeRetAutorizacao4",
