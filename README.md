@@ -20,7 +20,7 @@ Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emiti
 | `internal/scan/` | o laço de varredura e a Ciência automática |
 | `internal/httpapi/` | o contrato OpenAPI e os handlers |
 | `internal/platform/` | banco (`db`) e cifra (`crypt`) |
-| `cmd/folio/` | o binário: `serve`, `admin` e `consulta` |
+| `cmd/folio/` | o binário: `serve`, `admin`, `consulta` e `sefaz` (status do serviço e consulta de cadastro) |
 
 ## Variáveis de ambiente
 
@@ -30,8 +30,8 @@ Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emiti
 | `FOLIO_CERT_KEY` | chave de 32 bytes em base64 que cifra os certificados. Gere com `openssl rand -base64 32` e guarde fora do banco. Perder a chave = perder os certificados guardados. |
 | `FOLIO_CERT_KEY_ID` | nome da chave (padrão `k1`), para trocar de chave no futuro |
 | `FOLIO_ADDR` | endereço da API (padrão `:8080`) |
-| `FOLIO_SEFAZ_CA` | PEM extra com a cadeia da SEFAZ, se o sistema não confiar nela. Nunca desligue a verificação TLS. |
-| `FOLIO_PFX_PASSWORD` | senha do certificado para `admin cert-upload` e `consulta`; sem ela, a senha é pedida no terminal. Nunca vai por argumento. |
+| `FOLIO_SEFAZ_CA` | PEM com outras CAs para a SEFAZ. A raiz ICP-Brasil v10 já vem embutida no binário; a variável só acrescenta CAs a ela. Nunca desligue a verificação TLS. |
+| `FOLIO_PFX_PASSWORD` | senha do certificado para `admin cert-upload`, `consulta` e `sefaz`; sem ela, a senha é pedida no terminal. Nunca vai por argumento. |
 
 ## Uso
 
@@ -59,6 +59,15 @@ go run ./cmd/folio consulta --pfx certificado.pfx --uf 41 --amb 2
 ```
 
 Consulta a SEFAZ uma vez, mostra os documentos e grava os XMLs em `out/`. No fim, diz o `--nsu` da próxima chamada e a partir de que horas ela pode rodar: depois de um 137, de um 656 ou do último documento, a SEFAZ pede 1 hora de espera. Em produção (`--amb 1`), rode com qualquer outra ferramenta que consulte o mesmo CNPJ pausada: duas consultas na mesma hora podem levar a SEFAZ a bloquear o CNPJ por consumo indevido (cStat 656).
+
+### Status e cadastro na SEFAZ
+
+```sh
+go run ./cmd/folio sefaz status --pfx certificado.pfx --uf 41 --amb 2
+go run ./cmd/folio sefaz cadastro --pfx certificado.pfx --emitente emitente.json
+```
+
+`status` pergunta ao autorizador da UF se o serviço está em operação (cStat 107). `cadastro` mostra as inscrições estaduais do CNPJ do certificado (ou de outro, com `--cnpj`). Com `--emitente`, grava os dados do emitente quando há exatamente uma IE habilitada; o arquivo nunca é sobrescrito. Nenhum dos dois emite nada fiscal.
 
 ## Desenvolvimento
 
