@@ -33,6 +33,9 @@ func Build(is Issue) (Built, error) {
 		return Built{}, fmt.Errorf("ambiente %d inválido", is.Env)
 	}
 	is.Note, is.Emitter, is.RespTec = is.Note.clean(), is.Emitter.clean(), is.RespTec.clean()
+	if is.Serie >= 890 && is.Serie <= 999 {
+		return Built{}, fmt.Errorf("série %d: série 890 a 999 é reservada", is.Serie)
+	}
 	if p := Validate(is.Note, is.Emitter); p != nil {
 		return Built{}, fmt.Errorf("nota com problemas: %w", p)
 	}

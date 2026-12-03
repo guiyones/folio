@@ -311,3 +311,19 @@ func TestBuildRejectsInvalidRespTecCNPJ(t *testing.T) {
 		t.Fatalf("err = %v, want responsável técnico: CNPJ inválido", err)
 	}
 }
+
+func TestBuildRejectsReservedSerie(t *testing.T) {
+	for _, serie := range []int{890, 920, 999} {
+		is := exampleIssue(t, Homologation)
+		is.Serie = serie
+		_, err := Build(is)
+		if err == nil || !strings.Contains(err.Error(), "série 890 a 999 é reservada") {
+			t.Errorf("série %d: err = %v, want série 890 a 999 é reservada", serie, err)
+		}
+	}
+	is := exampleIssue(t, Homologation)
+	is.Serie = 889
+	if _, err := Build(is); err != nil {
+		t.Errorf("série 889: %v", err)
+	}
+}

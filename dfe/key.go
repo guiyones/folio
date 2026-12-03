@@ -57,8 +57,8 @@ func checkDigit(digits string) int {
 	return 0
 }
 
-// RandomCNF returns an 8-digit random code that differs from numero, as the
-// MOC requires.
+// RandomCNF returns an 8-digit random code that differs from numero and is
+// not an obvious sequence, as the MOC requires.
 func RandomCNF(numero int) (int, error) {
 	max := big.NewInt(100000000)
 	for {
@@ -66,8 +66,17 @@ func RandomCNF(numero int) (int, error) {
 		if err != nil {
 			return 0, fmt.Errorf("gerando cNF: %w", err)
 		}
-		if int(n.Int64()) != numero {
-			return int(n.Int64()), nil
+		if c := int(n.Int64()); validCNF(c, numero) {
+			return c, nil
 		}
 	}
+}
+
+// validCNF reports whether cnf may go in a key: not equal to the note's
+// number, not eight equal digits and not 12345678 or 87654321.
+func validCNF(cnf, numero int) bool {
+	if cnf == numero || cnf == 12345678 || cnf == 87654321 {
+		return false
+	}
+	return cnf%11111111 != 0 // 00000000, 11111111, ..., 99999999
 }
