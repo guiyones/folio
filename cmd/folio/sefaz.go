@@ -204,10 +204,19 @@ func writeEmitter(path string, e emitterFile) error {
 	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
 		f.Close() // the write error is the one worth reporting
-		return fmt.Errorf("gravando %s: %w", path, err)
+		return removePartial(path, fmt.Errorf("gravando %s: %w", path, err))
 	}
 	if err := f.Close(); err != nil {
-		return fmt.Errorf("gravando %s: %w", path, err)
+		return removePartial(path, fmt.Errorf("gravando %s: %w", path, err))
 	}
 	return nil
+}
+
+// removePartial removes the half-written emitter file, so a new run is not
+// refused because of it, and returns err joined with any removal error.
+func removePartial(path string, err error) error {
+	if rmErr := os.Remove(path); rmErr != nil {
+		return errors.Join(err, fmt.Errorf("apagando %s: %w", path, rmErr))
+	}
+	return err
 }
