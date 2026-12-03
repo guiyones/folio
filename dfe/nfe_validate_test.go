@@ -87,6 +87,18 @@ func TestValidateRules(t *testing.T) {
 		{"CSOSN500WithoutCEST", func(n *NoteInput, e *Emitter) { n.Items[1].CSOSN = "500" }, "item 2: CSOSN 500 exige o CEST (7 dígitos)"},
 		{"CESTLength", func(n *NoteInput, e *Emitter) { n.Items[0].CEST = "123456" }, "item 1: CEST precisa ter 7 dígitos"},
 		{"CESTDigits", func(n *NoteInput, e *Emitter) { n.Items[0].CEST = "12345a7" }, "item 1: CEST precisa ter 7 dígitos"},
+		{"PaymentKind", func(n *NoteInput, e *Emitter) { n.Payments[1].Kind = "14" }, "pagamento 2: forma de pagamento 14 inválida"},
+		{"PaymentKindFormat", func(n *NoteInput, e *Emitter) { n.Payments[0].Kind = "1" }, "pagamento 1: forma de pagamento 1 inválida"},
+		{"PaymentTerm", func(n *NoteInput, e *Emitter) { n.Payments[0].Term = 2 }, "pagamento 1: indicador de pagamento 2 inválido (0 à vista, 1 a prazo)"},
+		{"TooManyPayments", func(n *NoteInput, e *Emitter) {
+			n.Payments = make([]Payment, 101)
+			for i := range n.Payments {
+				n.Payments[i] = Payment{Kind: "01", AmountCents: 100}
+			}
+		}, "a nota pode ter no máximo 100 pagamentos"},
+		{"NoPaymentWithAmount", func(n *NoteInput, e *Emitter) { n.Payments = []Payment{{Kind: "90", AmountCents: 4825}} }, `pagamento 1: "sem pagamento" não pode ter valor`},
+		{"Origin", func(n *NoteInput, e *Emitter) { n.Items[2].Origin = 9 }, "item 3: origem 9 inválida (0 a 8)"},
+		{"OriginNegative", func(n *NoteInput, e *Emitter) { n.Items[0].Origin = -1 }, "item 1: origem -1 inválida (0 a 8)"},
 		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
 	}
 	for _, tt := range tests {
@@ -108,6 +120,15 @@ func TestValidateAccepted(t *testing.T) {
 		{"CESTWithCSOSN102", func(n *NoteInput, e *Emitter) { n.Items[0].CEST = "0100100" }},
 		{"CSOSN400", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "400" }},
 		{"CST07", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "07", "07" }},
+		{"Origin8", func(n *NoteInput, e *Emitter) { n.Items[0].Origin = 8 }},
+		{"PaymentTerm1", func(n *NoteInput, e *Emitter) { n.Payments[0].Term = 1 }},
+		{"PaymentKinds", func(n *NoteInput, e *Emitter) {
+			n.Payments = nil
+			for _, k := range []string{"01", "02", "03", "04", "05", "10", "11", "12", "13", "15", "16", "17", "18", "19", "20", "21", "22", "91"} {
+				n.Payments = append(n.Payments, Payment{Kind: k, AmountCents: 300})
+			}
+		}},
+		{"NoPaymentZero", func(n *NoteInput, e *Emitter) { n.Payments = []Payment{{Kind: "90"}} }},
 		{"CST49", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "49", "49" }},
 	}
 	for _, tt := range tests {

@@ -21,6 +21,16 @@ var (
 // modFreteOK are the freight modes of the layout.
 var modFreteOK = []int{0, 1, 2, 3, 4, 9}
 
+// maxPayments is the limit of detPag elements in an NF-e.
+const maxPayments = 100
+
+// tPagOK are the payment kinds (tPag) of the current layout. The schema only
+// asks for 2 digits; the list comes from the NF-e technical notes.
+var tPagOK = []string{
+	"01", "02", "03", "04", "05", "10", "11", "12", "13", "15",
+	"16", "17", "18", "19", "20", "21", "22", "90", "91", "99",
+}
+
 // Problems lists what is wrong with a note, in Portuguese, in field order.
 type Problems []string
 
@@ -136,6 +146,9 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 	case it.CEST == "" && it.CSOSN == "500":
 		add("item %d: CSOSN 500 exige o CEST (7 dígitos)", num)
 	}
+	if it.Origin < 0 || it.Origin > 8 {
+		add("item %d: origem %d inválida (0 a 8)", num, it.Origin)
+	}
 	if !slices.Contains(csosnOK, it.CSOSN) {
 		add("item %d: CSOSN %s ainda não suportado", num, it.CSOSN)
 	}
@@ -148,14 +161,28 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 }
 
 func validatePayments(pays []Payment, add func(string, ...any)) {
-	if len(pays) == 0 {
+	switch {
+	case len(pays) == 0:
 		add("a nota precisa de pelo menos uma forma de pagamento")
+		return
+	case len(pays) > maxPayments:
+		add("a nota pode ter no máximo %d pagamentos", maxPayments)
 		return
 	}
 	for i, py := range pays {
-		checkText(fmt.Sprintf("pagamento %d: descrição", i+1), py.Description, 2, 60, add)
-		if py.AmountCents < 0 {
-			add("pagamento %d: valor não pode ser negativo", i+1)
+		num := i + 1
+		if !slices.Contains(tPagOK, py.Kind) {
+			add("pagamento %d: forma de pagamento %s inválida", num, py.Kind)
+		}
+		if py.Term != 0 && py.Term != 1 {
+			add("pagamento %d: indicador de pagamento %d inválido (0 à vista, 1 a prazo)", num, py.Term)
+		}
+		checkText(fmt.Sprintf("pagamento %d: descrição", num), py.Description, 2, 60, add)
+		switch {
+		case py.AmountCents < 0:
+			add("pagamento %d: valor não pode ser negativo", num)
+		case py.Kind == "90" && py.AmountCents != 0:
+			add(`pagamento %d: "sem pagamento" não pode ter valor`, num)
 		}
 	}
 	if len(pays) > 1 && noPayment(pays) {
