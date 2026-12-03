@@ -1,0 +1,139 @@
+package dfe
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+func loadExample(t *testing.T) (NoteInput, Emitter) {
+	t.Helper()
+	var n NoteInput
+	var e Emitter
+	for path, v := range map[string]any{"../docs/exemplos/nota.json": &n, "../docs/exemplos/emitente.json": &e} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, v); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	return n, e
+}
+
+func wantProblem(t *testing.T, p Problems, sub string) {
+	t.Helper()
+	for _, m := range p {
+		if strings.Contains(m, sub) {
+			return
+		}
+	}
+	t.Errorf("faltou %q em %q", sub, p)
+}
+
+func TestValidateExampleOK(t *testing.T) {
+	n, e := loadExample(t)
+	if p := Validate(n, e); p != nil {
+		t.Fatalf("problemas: %v", p)
+	}
+}
+
+func TestValidateRules(t *testing.T) {
+	tests := []struct {
+		name string
+		mod  func(n *NoteInput, e *Emitter)
+		want string
+	}{
+		{"RecipientCNPJ", func(n *NoteInput, e *Emitter) { n.Recipient.CNPJ = "12345678000196" }, "CNPJ do destinatário inválido"},
+		{"RecipientNoIE", func(n *NoteInput, e *Emitter) { n.Recipient.IE = "" }, "destinatário sem IE: venda a não contribuinte ainda não suportada"},
+		{"OtherUF", func(n *NoteInput, e *Emitter) { n.Recipient.Address.UF = "SC" }, "venda para outra UF ainda não suportada"},
+		{"CSOSN", func(n *NoteInput, e *Emitter) { n.Items[0].CSOSN = "101" }, "CSOSN 101 ainda não suportado"},
+		{"PISCST", func(n *NoteInput, e *Emitter) { n.Items[0].PISCST = "01" }, "CST de PIS 01 ainda não suportado"},
+		{"COFINSCST", func(n *NoteInput, e *Emitter) { n.Items[0].COFINSCST = "01" }, "CST de COFINS 01 ainda não suportado"},
+		{"CRT", func(n *NoteInput, e *Emitter) { e.CRT = 3 }, "regime normal (CRT 3) ainda não suportado"},
+		{"NCM", func(n *NoteInput, e *Emitter) { n.Items[0].NCM = "1234" }, "item 1: NCM precisa ter 8 dígitos"},
+		{"CityCode", func(n *NoteInput, e *Emitter) { n.Recipient.Address.CityCode = 123 }, "código IBGE do município do destinatário precisa ter 7 dígitos"},
+		{"NoItems", func(n *NoteInput, e *Emitter) { n.Items = nil }, "a nota precisa de pelo menos um item"},
+		{"TooManyItems", func(n *NoteInput, e *Emitter) { n.Items = make([]Item, 991) }, "no máximo 990 itens"},
+		{"NoPaymentKind", func(n *NoteInput, e *Emitter) {
+			n.Payments = []Payment{{Kind: "90"}, {Kind: "01", AmountCents: 100}}
+		}, `"90" (sem pagamento) não pode vir com outra forma`},
+		{"XPag", func(n *NoteInput, e *Emitter) { n.Payments[0].Kind = "99" }, "forma de pagamento 99 precisa de descrição"},
+		{"CFOP", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "6102" }, "item 1: CFOP 6102 é interestadual"},
+		{"CFOPInvalid", func(n *NoteInput, e *Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			n, e := loadExample(t)
+			tt.mod(&n, &e)
+			wantProblem(t, Validate(n, e), tt.want)
+		})
+	}
+}
+
+func TestValidatePaymentShort(t *testing.T) {
+	t.Skip("depende da Tarefa 5")
+	n, e := loadExample(t)
+	n.Items = n.Items[:1]
+	n.Items[0].Qty, _ = ParseDecimal("1", 4)
+	n.Items[0].UnitPrice, _ = ParseDecimal("12.50", 4)
+	n.Payments = []Payment{{Kind: "01", AmountCents: 1000}}
+	wantProblem(t, Validate(n, e), "pagamentos (R$ 10.00) menores que o total da nota (R$ 12.50)")
+}
+
+func TestValidateAllAtOnce(t *testing.T) {
+	n, e := loadExample(t)
+	e.CRT = 3
+	n.Recipient.IE = ""
+	n.Items[0].NCM = "1234"
+	p := Validate(n, e)
+	want := []string{"regime normal", "destinatário sem IE", "item 1: NCM"}
+	if len(p) != 3 {
+		t.Fatalf("problemas: %q", p)
+	}
+	for i, w := range want {
+		if !strings.Contains(p[i], w) {
+			t.Errorf("p[%d]=%q, quer %q", i, p[i], w)
+		}
+	}
+	if !strings.Contains(p.Error(), "; ") {
+		t.Errorf("Error()=%q", p.Error())
+	}
+}
+
+func TestDecimalJSON(t *testing.T) {
+	var it Item
+	if err := json.Unmarshal([]byte(`{"qty":"2","unit_price":"1.25"}`), &it); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(it) // Item always marshals
+	if !strings.Contains(string(b), `"qty":"2.0000"`) || !strings.Contains(string(b), `"unit_price":"1.2500"`) {
+		t.Errorf("json: %s", b)
+	}
+	if err := json.Unmarshal([]byte(`{"qty":2}`), &it); err == nil {
+		t.Error("número sem aspas deveria falhar")
+	}
+	if err := json.Unmarshal([]byte(`{"qty":"1.23456"}`), &it); err == nil {
+		t.Error("5 casas deveria falhar")
+	}
+}
+
+func TestRespTecFromEnv(t *testing.T) {
+	for _, k := range []string{"CNPJ", "CONTATO", "EMAIL", "FONE"} {
+		t.Setenv("FOLIO_RESPTEC_"+k, "")
+	}
+	_, err := RespTecFromEnv()
+	if err == nil || !strings.Contains(err.Error(), "FOLIO_RESPTEC_CNPJ") || !strings.Contains(err.Error(), "FOLIO_RESPTEC_FONE") {
+		t.Fatalf("err=%v", err)
+	}
+	t.Setenv("FOLIO_RESPTEC_CNPJ", "11222333000181")
+	t.Setenv("FOLIO_RESPTEC_CONTATO", "Maria")
+	t.Setenv("FOLIO_RESPTEC_EMAIL", "m@example.com")
+	t.Setenv("FOLIO_RESPTEC_FONE", "4130000000")
+	r, err := RespTecFromEnv()
+	if err != nil || r.Contact != "Maria" || r.Phone != "4130000000" {
+		t.Fatalf("r=%+v err=%v", r, err)
+	}
+}

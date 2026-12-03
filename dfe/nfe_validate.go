@@ -1,0 +1,151 @@
+package dfe
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+// maxItems is the limit of det elements in an NF-e.
+const maxItems = 990
+
+// Problems lists what is wrong with a note, in Portuguese, in field order.
+type Problems []string
+
+// Error joins the problems with "; ".
+func (p Problems) Error() string {
+	return strings.Join(p, "; ")
+}
+
+// Validate checks n against what folio can issue today. It returns nil when
+// there is nothing wrong; otherwise every problem found, so the client fixes
+// them in one round.
+func Validate(n NoteInput, e Emitter) Problems {
+	var p Problems
+	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+
+	if e.CRT != 1 && e.CRT != 2 {
+		if e.CRT == 3 {
+			add("regime normal (CRT 3) ainda não suportado")
+		} else {
+			add("CRT %d do emitente inválido", e.CRT)
+		}
+	}
+
+	r := n.Recipient
+	if !validCNPJ(r.CNPJ) {
+		add("CNPJ do destinatário inválido")
+	}
+	if r.IE == "" {
+		add("destinatário sem IE: venda a não contribuinte ainda não suportada")
+	}
+	if r.Address.UF != e.Address.UF {
+		add("venda para outra UF ainda não suportada")
+	}
+	if r.Address.CityCode < 1000000 || r.Address.CityCode > 9999999 {
+		add("código IBGE do município do destinatário precisa ter 7 dígitos")
+	}
+
+	switch {
+	case len(n.Items) == 0:
+		add("a nota precisa de pelo menos um item")
+	case len(n.Items) > maxItems:
+		add("a nota pode ter no máximo %d itens", maxItems)
+	default:
+		for i, it := range n.Items {
+			validateItem(i+1, it, add)
+		}
+	}
+
+	validatePayments(n.Payments, add)
+	return p
+}
+
+func validateItem(num int, it Item, add func(string, ...any)) {
+	if !allDigits(it.NCM) || len(it.NCM) != 8 {
+		add("item %d: NCM precisa ter 8 dígitos", num)
+	}
+	switch {
+	case len(it.CFOP) == 4 && allDigits(it.CFOP) && it.CFOP[0] == '5':
+	case len(it.CFOP) == 4 && allDigits(it.CFOP) && (it.CFOP[0] == '6' || it.CFOP[0] == '7'):
+		add("item %d: CFOP %s é interestadual", num, it.CFOP)
+	default:
+		add("item %d: CFOP %s inválido", num, it.CFOP)
+	}
+	if it.CSOSN != "102" {
+		add("item %d: CSOSN %s ainda não suportado", num, it.CSOSN)
+	}
+	if it.PISCST != "99" {
+		add("item %d: CST de PIS %s ainda não suportado", num, it.PISCST)
+	}
+	if it.COFINSCST != "99" {
+		add("item %d: CST de COFINS %s ainda não suportado", num, it.COFINSCST)
+	}
+}
+
+func validatePayments(pays []Payment, add func(string, ...any)) {
+	if len(pays) == 0 {
+		add("a nota precisa de pelo menos uma forma de pagamento")
+		return
+	}
+	for _, py := range pays {
+		if py.Kind == "90" && len(pays) > 1 {
+			add(`"90" (sem pagamento) não pode vir com outra forma`)
+			break
+		}
+	}
+	for _, py := range pays {
+		if py.Kind == "99" && strings.TrimSpace(py.Description) == "" {
+			add("forma de pagamento 99 precisa de descrição")
+			break
+		}
+	}
+}
+
+// validCNPJ checks the 14 digits and the two check digits.
+func validCNPJ(s string) bool {
+	if !cnpjRE.MatchString(s) {
+		return false
+	}
+	return cnpjDV(s[:12]) == s[12:13] && cnpjDV(s[:13]) == s[13:14]
+}
+
+// cnpjDV returns the check digit that follows digits.
+func cnpjDV(digits string) string {
+	sum, w := 0, 2
+	for i := len(digits) - 1; i >= 0; i-- {
+		sum += int(digits[i]-'0') * w
+		if w++; w > 9 {
+			w = 2
+		}
+	}
+	if r := sum % 11; r >= 2 {
+		return string(rune('0' + 11 - r))
+	}
+	return "0"
+}
+
+// RespTecFromEnv reads the technical contact from FOLIO_RESPTEC_CNPJ,
+// _CONTATO, _EMAIL and _FONE, naming the ones that are missing.
+func RespTecFromEnv() (RespTec, error) {
+	var r RespTec
+	vars := []struct {
+		name string
+		dst  *string
+	}{
+		{"FOLIO_RESPTEC_CNPJ", &r.CNPJ},
+		{"FOLIO_RESPTEC_CONTATO", &r.Contact},
+		{"FOLIO_RESPTEC_EMAIL", &r.Email},
+		{"FOLIO_RESPTEC_FONE", &r.Phone},
+	}
+	var missing []string
+	for _, v := range vars {
+		if *v.dst = strings.TrimSpace(os.Getenv(v.name)); *v.dst == "" {
+			missing = append(missing, v.name)
+		}
+	}
+	if len(missing) > 0 {
+		return RespTec{}, fmt.Errorf("responsável técnico: faltam as variáveis %s", strings.Join(missing, ", "))
+	}
+	return r, nil
+}
