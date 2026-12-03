@@ -8,3 +8,6 @@ mise.local.toml
 out/
 
 .superpowers/
+
+# Dados reais do emitente gerados pelo folio sefaz cadastro --emitente.
+/emitente.json
