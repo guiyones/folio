@@ -1,0 +1,73 @@
+package dfe
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"math/big"
+	"time"
+)
+
+// KeyParts are the fields that make up an NF-e access key (model 55,
+// normal emission).
+type KeyParts struct {
+	UF     int // IBGE state code (cUF)
+	At     time.Time
+	CNPJ   string // issuer, 14 digits
+	Serie  int
+	Numero int // nNF
+	CNF    int // cNF, 8 digits
+}
+
+// AccessKey builds the 44-digit access key:
+// cUF(2) AAMM(4) CNPJ(14) mod(2)=55 serie(3) nNF(9) tpEmis(1)=1 cNF(8) cDV(1).
+func AccessKey(p KeyParts) (string, error) {
+	switch {
+	case p.UF < 11 || p.UF > 99:
+		return "", fmt.Errorf("UF %d inválida", p.UF)
+	case !cnpjRE.MatchString(p.CNPJ):
+		return "", errors.New("CNPJ deve ter 14 dígitos")
+	case p.Serie < 0 || p.Serie > 999:
+		return "", fmt.Errorf("série %d fora de 0 a 999", p.Serie)
+	case p.Numero < 1 || p.Numero > 999999999:
+		return "", fmt.Errorf("número %d fora de 1 a 999999999", p.Numero)
+	case p.CNF < 0 || p.CNF > 99999999:
+		return "", fmt.Errorf("cNF %d fora de 8 dígitos", p.CNF)
+	}
+	base := fmt.Sprintf("%02d%s%s55%03d%09d1%08d",
+		p.UF, p.At.Format("0601"), p.CNPJ, p.Serie, p.Numero, p.CNF)
+	return base + string(rune('0'+checkDigit(base))), nil
+}
+
+// checkDigit is the modulo 11 digit, weights 2 to 9 from right to left.
+// A remainder of 0 or 1 gives 0.
+func checkDigit(digits string) int {
+	sum, w := 0, 2
+	for i := len(digits) - 1; i >= 0; i-- {
+		sum += int(digits[i]-'0') * w
+		if w == 9 {
+			w = 2
+		} else {
+			w++
+		}
+	}
+	if r := sum % 11; r > 1 {
+		return 11 - r
+	}
+	return 0
+}
+
+// RandomCNF returns an 8-digit random code that differs from numero, as the
+// MOC requires.
+func RandomCNF(numero int) (int, error) {
+	max := big.NewInt(100000000)
+	for {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			return 0, fmt.Errorf("gerando cNF: %w", err)
+		}
+		if int(n.Int64()) != numero {
+			return int(n.Int64()), nil
+		}
+	}
+}
