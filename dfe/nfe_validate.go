@@ -35,6 +35,9 @@ func (p Problems) Error() string {
 func Validate(n NoteInput, e Emitter) Problems {
 	var p Problems
 	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+	n, e = n.clean(), e.clean()
+
+	checkText("natureza da operação", n.NatOp, 1, 60, add)
 
 	switch e.CRT {
 	case 1, 4:
@@ -45,11 +48,17 @@ func Validate(n NoteInput, e Emitter) Problems {
 	default:
 		add("CRT %d do emitente inválido", e.CRT)
 	}
+	checkText("emitente: nome", e.Name, 2, 60, add)
+	checkText("emitente: nome fantasia", e.Fantasy, 1, 60, add)
+	checkAddress("emitente", e.Address, add)
 
 	r := n.Recipient
 	if !validCNPJ(r.CNPJ) {
 		add("CNPJ do destinatário inválido")
 	}
+	checkText("destinatário: nome", r.Name, 2, 60, add)
+	checkText("destinatário: e-mail", r.Email, 1, 60, add)
+	checkAddress("destinatário", r.Address, add)
 	if r.IE == "" {
 		add("destinatário sem IE: venda a não contribuinte ainda não suportada")
 	}
@@ -75,7 +84,9 @@ func Validate(n NoteInput, e Emitter) Problems {
 	if m := n.Transport.Mode; m == nil || !slices.Contains(modFreteOK, *m) {
 		add("transporte: informe o modo do frete (0, 1, 2, 3, 4 ou 9)")
 	}
+	checkText("transporte: nome do transportador", n.Transport.CarrierName, 2, 60, add)
 	validatePayments(n.Payments, add)
+	checkText("informações complementares", n.Extra, 1, 5000, add)
 	validateTotals(n, add)
 	return p
 }
@@ -99,6 +110,9 @@ func notNegative(where string, discount, freight, insurance, other int64, add fu
 }
 
 func validateItem(num int, it Item, add func(string, ...any)) {
+	checkText(fmt.Sprintf("item %d: código", num), it.Code, 1, 60, add)
+	checkText(fmt.Sprintf("item %d: descrição", num), it.Description, 1, 120, add)
+	checkText(fmt.Sprintf("item %d: unidade", num), it.Unit, 1, 6, add)
 	if !allDigits(it.NCM) || len(it.NCM) != 8 {
 		add("item %d: NCM precisa ter 8 dígitos", num)
 	}
@@ -133,6 +147,7 @@ func validatePayments(pays []Payment, add func(string, ...any)) {
 		return
 	}
 	for i, py := range pays {
+		checkText(fmt.Sprintf("pagamento %d: descrição", i+1), py.Description, 2, 60, add)
 		if py.AmountCents < 0 {
 			add("pagamento %d: valor não pode ser negativo", i+1)
 		}
@@ -141,7 +156,7 @@ func validatePayments(pays []Payment, add func(string, ...any)) {
 		add(`"90" (sem pagamento) não pode vir com outra forma`)
 	}
 	for _, py := range pays {
-		if py.Kind == "99" && strings.TrimSpace(py.Description) == "" {
+		if py.Kind == "99" && py.Description == "" {
 			add("forma de pagamento 99 precisa de descrição")
 			break
 		}

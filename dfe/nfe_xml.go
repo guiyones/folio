@@ -27,8 +27,9 @@ type Built struct {
 
 // Build validates is, computes its values and writes the <NFe> of layout
 // 4.00, without the signature. A note with problems returns them as a
-// Problems error.
+// Problems error. The XML carries the free text as cleanText leaves it.
 func Build(is Issue) (Built, error) {
+	is.Note, is.Emitter, is.RespTec = is.Note.clean(), is.Emitter.clean(), is.RespTec.clean()
 	if p := Validate(is.Note, is.Emitter); p != nil {
 		return Built{}, fmt.Errorf("nota com problemas: %w", p)
 	}
@@ -56,7 +57,7 @@ func Build(is Issue) (Built, error) {
 		Versao: "4.00",
 		ID:     "NFe" + key,
 		Ide: xIde{
-			CUF: cUF, CNF: fmt.Sprintf("%08d", is.CNF), NatOp: strings.TrimSpace(n.NatOp),
+			CUF: cUF, CNF: fmt.Sprintf("%08d", is.CNF), NatOp: n.NatOp,
 			Mod: 55, Serie: is.Serie, NNF: is.Numero,
 			DhEmi: at.Format("2006-01-02T15:04:05-07:00"),
 			TpNF:  1, IdDest: 1, CMunFG: e.Address.CityCode, TpImp: 1, TpEmis: 1,
@@ -64,7 +65,7 @@ func Build(is Issue) (Built, error) {
 			IndIntermed: indIntermed(n.Presence), ProcEmi: 0, VerProc: VerProc,
 		},
 		Emit: xEmit{
-			CNPJ: e.CNPJ, XNome: strings.TrimSpace(e.Name), XFant: strings.TrimSpace(e.Fantasy),
+			CNPJ: e.CNPJ, XNome: e.Name, XFant: e.Fantasy,
 			Ender: address(e.Address), IE: e.IE, CRT: e.CRT,
 		},
 		Dest:    dest(is.Env, n.Recipient),
@@ -74,8 +75,8 @@ func Build(is Issue) (Built, error) {
 		Pag:     pag(n.Payments, tot.ChangeCents),
 		RespTec: &xRespTec{CNPJ: is.RespTec.CNPJ, XContato: is.RespTec.Contact, Email: is.RespTec.Email, Fone: digits(is.RespTec.Phone)},
 	}}
-	if s := strings.TrimSpace(n.Extra); s != "" {
-		doc.Inf.InfAdic = &xInfAdic{InfCpl: s}
+	if n.Extra != "" {
+		doc.Inf.InfAdic = &xInfAdic{InfCpl: n.Extra}
 	}
 	for i, it := range n.Items {
 		doc.Inf.Det[i] = det(i+1, it, vals[i])
@@ -111,6 +112,14 @@ func checkRespTec(r RespTec) error {
 	if len(missing) > 0 {
 		return errors.New("responsável técnico incompleto: falta " + strings.Join(missing, ", "))
 	}
+
+	var p Problems
+	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+	checkText("responsável técnico: contato", r.Contact, 2, 60, add)
+	checkText("responsável técnico: email", r.Email, 6, 60, add)
+	if p != nil {
+		return p
+	}
 	return nil
 }
 
@@ -126,20 +135,20 @@ func indIntermed(presence int) string {
 
 func address(a Address) xEnder {
 	return xEnder{
-		XLgr: strings.TrimSpace(a.Street), Nro: strings.TrimSpace(a.Number), XCpl: strings.TrimSpace(a.Complement),
-		XBairro: strings.TrimSpace(a.District), CMun: a.CityCode, XMun: strings.TrimSpace(a.CityName), UF: a.UF,
+		XLgr: a.Street, Nro: a.Number, XCpl: a.Complement,
+		XBairro: a.District, CMun: a.CityCode, XMun: a.CityName, UF: a.UF,
 		CEP: digits(a.CEP), CPais: 1058, XPais: "BRASIL", Fone: digits(a.Phone),
 	}
 }
 
 func dest(env Env, r Recipient) xDest {
-	name := strings.TrimSpace(r.Name)
+	name := r.Name
 	if env == Homologation {
 		name = homologName
 	}
 	return xDest{
 		CNPJ: r.CNPJ, XNome: name, Ender: address(r.Address),
-		IndIEDest: 1, IE: r.IE, Email: strings.TrimSpace(r.Email),
+		IndIEDest: 1, IE: r.IE, Email: r.Email,
 	}
 }
 
@@ -152,10 +161,10 @@ func det(num int, it Item, v ItemValues) xDet {
 	d := xDet{
 		NItem: num,
 		Prod: xProd{
-			CProd: strings.TrimSpace(it.Code), CEAN: ean, XProd: strings.TrimSpace(it.Description),
+			CProd: it.Code, CEAN: ean, XProd: it.Description,
 			NCM: it.NCM, CEST: it.CEST, CFOP: it.CFOP,
-			UCom: strings.TrimSpace(it.Unit), QCom: qty, VUnCom: unit, VProd: FormatCents(v.ProdCents),
-			CEANTrib: ean, UTrib: strings.TrimSpace(it.Unit), QTrib: qty, VUnTrib: unit,
+			UCom: it.Unit, QCom: qty, VUnCom: unit, VProd: FormatCents(v.ProdCents),
+			CEANTrib: ean, UTrib: it.Unit, QTrib: qty, VUnTrib: unit,
 			VFrete: optCents(v.FreightCents), VSeg: optCents(v.InsuranceCents),
 			VDesc: optCents(v.DiscountCents), VOutro: optCents(v.OtherCents),
 			IndTot: 1,
@@ -205,8 +214,8 @@ func total(t Totals) xTotal {
 // refuses a missing Mode.
 func transp(tr Transport) xTransp {
 	x := xTransp{ModFrete: *tr.Mode}
-	if tr.CarrierCNPJ != "" || strings.TrimSpace(tr.CarrierName) != "" {
-		x.Transporta = &xTransporta{CNPJ: tr.CarrierCNPJ, XNome: strings.TrimSpace(tr.CarrierName)}
+	if tr.CarrierCNPJ != "" || tr.CarrierName != "" {
+		x.Transporta = &xTransporta{CNPJ: tr.CarrierCNPJ, XNome: tr.CarrierName}
 	}
 	if tr.Volumes > 0 {
 		x.Vol = &xVol{QVol: tr.Volumes}
@@ -219,7 +228,7 @@ func pag(pays []Payment, change int64) xPag {
 	for i, p := range pays {
 		x.Det[i] = xDetPag{
 			IndPag: strconv.Itoa(p.Term), TPag: p.Kind,
-			XPag: strings.TrimSpace(p.Description), VPag: FormatCents(p.AmountCents),
+			XPag: p.Description, VPag: FormatCents(p.AmountCents),
 		}
 	}
 	if change > 0 {
