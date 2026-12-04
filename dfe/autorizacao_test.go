@@ -323,3 +323,30 @@ func TestNoteEnv(t *testing.T) {
 		})
 	}
 }
+
+func TestRetAutorizacaoBadRecibo(t *testing.T) {
+	_, signed := signedNote(t)
+	c, srv := authClient(t, answer(nil))
+
+	for _, recibo := range []string{"", "41100001234567", "4110000123456789", "41100001234567x"} {
+		if _, err := c.RetAutorizacao(context.Background(), signed, recibo); err == nil || !strings.Contains(err.Error(), "15 dígitos") {
+			t.Errorf("recibo %q: err = %v, want one about 15 digits", recibo, err)
+		}
+	}
+	if len(srv.Requests()) != 0 {
+		t.Error("an invalid call reached SEFAZ")
+	}
+}
+
+func TestAutorizarProcessedWithoutProt(t *testing.T) {
+	_, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.AutorizacaoResponse("104", "Lote processado", "", "")))
+
+	r, err := c.Autorizar(context.Background(), signed)
+	if err == nil || !strings.Contains(err.Error(), "104") || !strings.Contains(err.Error(), "sem protNFe") {
+		t.Errorf("err = %v, want lot 104 without protNFe", err)
+	}
+	if r.Outcome != 0 {
+		t.Errorf("result = %+v, want none", r)
+	}
+}

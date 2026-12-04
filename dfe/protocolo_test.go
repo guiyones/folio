@@ -93,6 +93,36 @@ func TestConsultaProtocoloLookupFailure(t *testing.T) {
 	}
 }
 
+func TestConsultaProtocoloProtOfOtherKey(t *testing.T) {
+	k, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.ConsultaResponse("100", "Autorizado o uso da NF-e", k, dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", nProt), "")))
+
+	r, err := c.ConsultaProtocolo(context.Background(), signed, k)
+	if err == nil || !strings.Contains(err.Error(), key) {
+		t.Errorf("err = %v, want one naming the other key", err)
+	}
+	if r.Outcome != 0 || r.ProcXML != nil {
+		t.Errorf("result = %+v, want none", r)
+	}
+}
+
+func TestConsultaProtocoloSituationWithoutProt(t *testing.T) {
+	k, signed := signedNote(t)
+	for _, cStat := range []string{"100", "110"} {
+		t.Run(cStat, func(t *testing.T) {
+			c, _ := authClient(t, answer(dfetest.ConsultaResponse(cStat, "motivo", k, "", "")))
+
+			r, err := c.ConsultaProtocolo(context.Background(), signed, k)
+			if !errors.Is(err, dfe.ErrConsulta) || !strings.Contains(err.Error(), "situação "+cStat+" sem protNFe") {
+				t.Errorf("err = %v, want ErrConsulta about %s without protNFe", err, cStat)
+			}
+			if r.Outcome != 0 {
+				t.Errorf("result = %+v, want none", r)
+			}
+		})
+	}
+}
+
 func TestConsultaProtocoloRefusesOtherKey(t *testing.T) {
 	_, signed := signedNote(t)
 	c, srv := authClient(t, answer(nil))
