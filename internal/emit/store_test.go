@@ -422,3 +422,37 @@ func TestClaimStuckHoldsAccount(t *testing.T) {
 			first.NFe.ID, *first.NFe.Numero, first.NFe.Key)
 	}
 }
+
+// TestClaimFairBetweenAccounts: Claim takes the account with the oldest due
+// note, so a busy account does not starve the others. The notes are queued
+// B1, A1, B2, A2, but account A's emitter row comes first in the table.
+func TestClaimFairBetweenAccounts(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	other, _ := newClientAccount(t, f.db, "11444777000161")
+	if err := f.st.PutEmitter(ctx, other, emitter(), 1, 1, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	var want []uuid.UUID
+	for i, acc := range []uuid.UUID{other.ID, f.acc.ID, other.ID, f.acc.ID} {
+		n, _, err := f.st.Create(ctx, acc, "pedido-"+string(rune('1'+i)), "", noteInput("VENDA"), 1000, now.Add(time.Duration(i)*time.Second))
+		if err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		want = append(want, n.ID)
+	}
+
+	at := now.Add(time.Minute)
+	for i, id := range want {
+		c := f.claim(t, at)
+		if c.NFe.ID != id {
+			t.Fatalf("claim %d = %s (account %s), want %s", i, c.NFe.ID, c.NFe.AccountID, id)
+		}
+		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: at, Numbering: emit.AdvanceNumber}
+		if err := f.st.Record(ctx, id, r, at); err != nil {
+			t.Fatalf("record: %v", err)
+		}
+	}
+}

@@ -172,7 +172,8 @@ func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 
 // Claim takes the next note to send, one at a time per account. It locks
 // the emitters row of an account that is not blocked and has a note due,
-// skipping accounts another transaction holds. Inside it, a note in
+// the one whose oldest due note has waited longest, so a busy account does
+// not starve the others; accounts another transaction holds are skipped. Inside it, a note in
 // enviando or verificando holds the account: it is taken when due and not
 // stuck, and otherwise nothing is (a stuck one waits for Retry). With
 // none, the oldest due note in the queue gets the next number reserved
@@ -186,14 +187,16 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	SELECT e.account_id, e.data, e.serie, e.next_number, e.blocked_reason, e.updated_at, a.cnpj, a.uf
 	FROM emitters e
 	JOIN accounts a ON a.id = e.account_id
-	WHERE e.blocked_reason = ''
-		AND EXISTS (
-			SELECT 1 FROM emit_nfes n
-			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND (
-				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
-				OR (n.status = 'na_fila' AND NOT EXISTS (
-					SELECT 1 FROM emit_nfes m
-					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando')))))
+	CROSS JOIN LATERAL (
+		SELECT MIN(n.next_try_at) AS due FROM emit_nfes n
+		WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND (
+			(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
+			OR (n.status = 'na_fila' AND NOT EXISTS (
+				SELECT 1 FROM emit_nfes m
+				WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))))
+	) d
+	WHERE e.blocked_reason = '' AND d.due IS NOT NULL
+	ORDER BY d.due, e.account_id
 	LIMIT 1
 	FOR UPDATE OF e SKIP LOCKED`
 
