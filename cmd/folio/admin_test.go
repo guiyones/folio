@@ -3,13 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
+	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
+	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 )
 
@@ -114,6 +118,68 @@ func TestHelpIsNotAnError(t *testing.T) {
 	} {
 		if err := call(); err != nil {
 			t.Errorf("%s -h = %v, want nil", name, err)
+		}
+	}
+}
+
+// TestAdminNfeRetry: a stuck note goes back to the queue after nfe-retry,
+// with its attempts zeroed, and the next Claim takes it.
+func TestAdminNfeRetry(t *testing.T) {
+	conn, url := dbtest.NewWithURL(t)
+	t.Setenv("FOLIO_DB_URL", url)
+	ctx := context.Background()
+
+	client := idRE.FindString(run(t, "client-create", "--name", "cadim"))
+	acc := idRE.FindString(run(t, "account-create", "--client", client, "--name", "Franquia", "--cnpj", "11222333000181", "--uf", "41", "--env", "2", "--consulta=false"))
+	run(t, "emitente", "--account", acc, "--emitente", "../../docs/exemplos/emitente.json", "--serie", "1", "--proximo", "1")
+
+	raw, err := os.ReadFile("../../docs/exemplos/nota.json")
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	var n dfe.NoteInput
+	if err := json.Unmarshal(raw, &n); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	accID, clientID := uuid.MustParse(acc), uuid.MustParse(client)
+
+	st := emit.NewStore(conn)
+	now := time.Now().UTC()
+	if _, _, err := st.Create(ctx, accID, "pedido-1", "", n, 4825, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	c, ok, err := st.Claim(ctx, now, emit.Lease)
+	if err != nil || !ok {
+		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
+	}
+	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, Attempts: c.NFe.Attempts}
+	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if _, ok, err := st.Claim(ctx, now.Add(time.Minute), emit.Lease); err != nil || ok {
+		t.Fatalf("stuck note claimed: ok %v, %v", ok, err)
+	}
+
+	if out := run(t, "nfe-retry", "--nfe", c.NFe.ID.String()); !strings.Contains(out, "volta para a fila") {
+		t.Errorf("nfe-retry = %q", out)
+	}
+
+	got, err := st.ForClient(ctx, clientID, c.NFe.ID)
+	if err != nil {
+		t.Fatalf("for client: %v", err)
+	}
+	if got.Stuck || got.Attempts != 0 {
+		t.Errorf("after nfe-retry: stuck %v, attempts %d", got.Stuck, got.Attempts)
+	}
+	again, ok, err := st.Claim(ctx, time.Now().UTC().Add(time.Minute), emit.Lease)
+	if err != nil || !ok || again.NFe.ID != c.NFe.ID || again.NFe.Attempts != 1 {
+		t.Errorf("claim after nfe-retry: ok %v, %v, id %s, attempts %d", ok, err, again.NFe.ID, again.NFe.Attempts)
+	}
+
+	var out bytes.Buffer
+	for _, args := range [][]string{{"nfe-retry"}, {"nfe-retry", "--nfe", uuid.NewV7().String()}} {
+		if err := admin(ctx, args, &out); err == nil {
+			t.Errorf("admin %v succeeded", args)
 		}
 	}
 }

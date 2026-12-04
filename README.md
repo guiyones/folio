@@ -2,7 +2,7 @@
 
 Motor fiscal próprio, em Go, que fala direto com a SEFAZ e é servido como API.
 
-Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emitidas contra o CNPJ de cada conta, faz a Ciência da Operação, guarda os XMLs e entrega as notas por uma API com cursor. A emissão de NFC-e e NF-e vem depois.
+Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emitidas contra o CNPJ de cada conta, faz a Ciência da Operação, guarda os XMLs e entrega as notas por uma API com cursor. Pela mesma API, emite NF-e (modelo 55) em fila, com a numeração reservada pelo folio. A NFC-e vem depois.
 
 - Design: `docs/superpowers/specs/2026-10-23-folio-consulta-design.md`
 - Plano: `docs/superpowers/plans/2026-10-23-folio-consulta.md`
@@ -18,6 +18,7 @@ Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emiti
 | `internal/apiclient/` | clientes da API e as chaves |
 | `internal/note/` | documentos recebidos, notas, eventos e o cursor de mudanças |
 | `internal/scan/` | o laço de varredura e a Ciência automática |
+| `internal/emit/` | emissão de NF-e: dados do emitente, numeração, a fila e o worker que envia à SEFAZ |
 | `internal/httpapi/` | o contrato OpenAPI e os handlers |
 | `internal/platform/` | banco (`db`) e cifra (`crypt`) |
 | `cmd/folio/` | o binário: `serve`, `admin`, `consulta` e `sefaz` (status do serviço e consulta de cadastro) |
@@ -31,7 +32,7 @@ Nesta primeira parte, o folio busca na SEFAZ (NFeDistribuicaoDFe) as notas emiti
 | `FOLIO_CERT_KEY_ID` | nome da chave (padrão `k1`), para trocar de chave no futuro |
 | `FOLIO_ADDR` | endereço da API (padrão `:8080`) |
 | `FOLIO_SEFAZ_CA` | PEM com outras CAs para a SEFAZ. A raiz ICP-Brasil v10 já vem embutida no binário; a variável só acrescenta CAs a ela. Nunca desligue a verificação TLS. |
-| `FOLIO_RESPTEC_CNPJ`, `FOLIO_RESPTEC_CONTATO`, `FOLIO_RESPTEC_EMAIL`, `FOLIO_RESPTEC_FONE` | responsável técnico que vai em toda NF-e (`infRespTec`): CNPJ, nome de contato, e-mail e telefone de quem mantém o sistema. Obrigatórias para `nfe montar`. |
+| `FOLIO_RESPTEC_CNPJ`, `FOLIO_RESPTEC_CONTATO`, `FOLIO_RESPTEC_EMAIL`, `FOLIO_RESPTEC_FONE` | responsável técnico que vai em toda NF-e (`infRespTec`): CNPJ, nome de contato, e-mail e telefone de quem mantém o sistema. Obrigatórias para `nfe montar` e para `serve` (sem elas, o `serve` só sobe com `--no-emit`). |
 | `FOLIO_PFX_PASSWORD` | senha do certificado para `admin cert-upload`, `consulta` `sefaz` e `nfe`; sem ela, a senha é pedida no terminal. Nunca vai por argumento. |
 
 ## Uso
@@ -92,6 +93,34 @@ go run ./cmd/folio nfe consultar --pfx cert.pfx --xml out/<chave>-assinada.xml
 `emitir --xml` reenvia um XML já assinado, sem montar outro: a chave e o cNF são os mesmos, então a SEFAZ nunca vê duas notas diferentes com o mesmo número. O ambiente vem do `tpAmb` da nota e a UF, da chave; o certificado precisa ser do CNPJ da chave. Não aceita junto as opções de montar (`--nota`, `--emitente`, `--numero`, `--serie`, `--amb`, `--out`). Use quando `consultar` responder que a SEFAZ não conhece a nota (217).
 
 `consultar` pergunta à SEFAZ pela nota assinada, no ambiente do `tpAmb` dela, e grava o `-proc.xml` se ela estiver autorizada ou denegada. Rode-o sempre que um envio ficar sem resposta, antes de tentar de novo.
+
+### Emitir pela API (homologação)
+
+Preparação, uma vez só. `FOLIO_DB_URL`, `FOLIO_CERT_KEY` e os quatro `FOLIO_RESPTEC_*` precisam estar no `mise.local.toml`.
+
+1. Suba o banco: `make dev-up`.
+2. Em outro terminal, suba o folio: `go run ./cmd/folio serve`. Ele recusa subir sem os `FOLIO_RESPTEC_*`; `--no-emit` sobe sem enviar nada à SEFAZ (os pedidos ficam na fila).
+3. Crie o cliente e a conta de homologação com a varredura desligada:
+   ```sh
+   go run ./cmd/folio admin client-create --name cadim
+   go run ./cmd/folio admin account-create --client <cliente> --name "Homologação" --cnpj <CNPJ do certificado> --uf 41 --env 2 --consulta=false
+   ```
+4. Envie o certificado. Deixe `FOLIO_PFX_PASSWORD` vazia e digite a senha quando o terminal pedir; ela nunca vai por argumento:
+   ```sh
+   go run ./cmd/folio admin cert-upload --account <conta> --pfx <seu .pfx>
+   ```
+5. Grave o emitente e a numeração. `--proximo` é o número da próxima NF-e da série; em homologação, use um número depois do último que você já emitiu com `nfe emitir`:
+   ```sh
+   go run ./cmd/folio admin emitente --account <conta> --emitente emitente.json --serie 1 --proximo <N>
+   ```
+6. Crie a chave da API (ela aparece uma vez só): `go run ./cmd/folio admin key-create --client <cliente>`.
+7. Ponha no `mise.local.toml`, em `[env]`, `FOLIO_URL = "http://localhost:8080"` e `FOLIO_API_KEY = "<a chave>"`.
+8. Emita:
+   ```sh
+   zarf/scripts/nfe.sh emitir <conta> docs/exemplos/nota.json pedido-1
+   ```
+
+`emitir` envia a nota e mostra cada mudança de situação por até 60 segundos. Os outros atalhos: `nfe.sh ver <conta> <nfe>`, `nfe.sh listar <conta>` e `nfe.sh xml <conta> <nfe>`. Uma nota que parou depois de muitas tentativas (`stuck`) volta para a fila com `go run ./cmd/folio admin nfe-retry --nfe <nfe>`.
 
 ## Desenvolvimento
 

@@ -36,6 +36,7 @@ comandos:
   account-resume --account                   retoma a varredura da conta
   cert-upload    --account --pfx             guarda o certificado (senha em FOLIO_PFX_PASSWORD ou no terminal)
   cert-delete    --account                   apaga o certificado da conta
+  nfe-retry      --nfe                       devolve à fila uma NF-e parada (stuck), com as tentativas zeradas
 
 Todos leem FOLIO_DB_URL; cert-upload também lê FOLIO_CERT_KEY.
 `
@@ -61,6 +62,7 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		name      = fs.String("name", "", "nome")
 		clientID  = fs.String("client", "", "ID do cliente da API")
 		accountID = fs.String("account", "", "ID da conta")
+		nfeID     = fs.String("nfe", "", "ID da NF-e emitida")
 		prefix    = fs.String("prefix", "", "começo da chave, como mostrado ao criar")
 		cnpj      = fs.String("cnpj", "", "CNPJ, só dígitos")
 		uf        = fs.Int("uf", 41, "código IBGE da UF (41 = PR)")
@@ -197,6 +199,16 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(out, "certificado apagado; a varredura da conta para até um novo envio")
+
+	case "nfe-retry":
+		id, err := parseID("--nfe", *nfeID)
+		if err != nil {
+			return err
+		}
+		if err := emitters.Retry(ctx, id, now); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "a nota volta para a fila; o envio tenta de novo em até 5 segundos")
 
 	default:
 		fmt.Fprint(out, adminUsage)

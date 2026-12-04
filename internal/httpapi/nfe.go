@@ -1,0 +1,245 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/emit"
+	"github.com/guiyones/folio/internal/httpapi/gen"
+)
+
+// CreateNFe checks the note and queues it. Nothing invalid reaches the
+// queue: the worker would only fail on it until the note got stuck.
+func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) (gen.CreateNFeResponseObject, error) {
+	a, found, err := s.ownAccount(ctx, req.Id)
+	if err != nil || !found {
+		return gen.CreateNFe404JSONResponse{NotFoundJSONResponse: notFound("conta")}, err
+	}
+
+	conflict := func(msg string) gen.CreateNFeResponseObject {
+		return gen.CreateNFe409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}
+	}
+	refused := func(p dfe.Problems) gen.CreateNFeResponseObject {
+		return gen.CreateNFe422JSONResponse{Error: "a nota tem problemas", Problems: p}
+	}
+
+	e, err := s.Emit.Emitter(ctx, a.ID)
+	if errors.Is(err, emit.ErrNoEmitter) {
+		return conflict(emit.ErrNoEmitter.Error()), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	n, problems := toNote(*req.Body)
+	if problems != nil {
+		return refused(problems), nil
+	}
+	if problems := dfe.Validate(n, e.Data); problems != nil {
+		return refused(problems), nil
+	}
+	_, totals, err := dfe.Compute(n)
+	if err != nil {
+		return refused(dfe.Problems{err.Error()}), nil
+	}
+
+	nfe, _, err := s.Emit.Create(ctx, a.ID, req.Params.IdempotencyKey, req.Body.Reference, n, totals.NFCents, s.Now())
+	switch {
+	case errors.Is(err, emit.ErrIdemConflict):
+		return conflict(emit.ErrIdemConflict.Error()), nil
+	case errors.Is(err, emit.ErrNoEmitter):
+		return conflict(emit.ErrNoEmitter.Error()), nil
+	case err != nil:
+		return nil, err
+	}
+	return gen.CreateNFe202JSONResponse(nfeView(nfe)), nil
+}
+
+func (s *server) GetNFe(ctx context.Context, req gen.GetNFeRequestObject) (gen.GetNFeResponseObject, error) {
+	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
+	if err != nil || !found {
+		return gen.GetNFe404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
+	}
+	return gen.GetNFe200JSONResponse(nfeView(n)), nil
+}
+
+func (s *server) ListNFe(ctx context.Context, req gen.ListNFeRequestObject) (gen.ListNFeResponseObject, error) {
+	a, found, err := s.ownAccount(ctx, req.Id)
+	if err != nil || !found {
+		return gen.ListNFe404JSONResponse{NotFoundJSONResponse: notFound("conta")}, err
+	}
+
+	after := int64(0)
+	if req.Params.After != nil {
+		after = *req.Params.After
+	}
+	limit := defaultPage
+	if req.Params.Limit != nil {
+		limit = *req.Params.Limit
+	}
+
+	nfes, err := s.Emit.After(ctx, a.ID, after, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	out := gen.NFeList{Items: make([]gen.NFe, 0, len(nfes)), NextAfter: after}
+	for _, n := range nfes {
+		out.Items = append(out.Items, nfeView(n))
+		out.NextAfter = n.Seq
+	}
+	return gen.ListNFe200JSONResponse(out), nil
+}
+
+// GetNFeXML returns the nfeProc, which exists once SEFAZ authorized (or
+// denied) the note.
+func (s *server) GetNFeXML(ctx context.Context, req gen.GetNFeXMLRequestObject) (gen.GetNFeXMLResponseObject, error) {
+	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
+	if err != nil || !found {
+		return gen.GetNFeXML404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
+	}
+	if len(n.ProcXML) == 0 {
+		msg := fmt.Sprintf("a nota ainda não tem o XML autorizado (situação %s)", n.Status)
+		return gen.GetNFeXML409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
+	}
+	return gen.GetNFeXML200ApplicationxmlResponse{
+		Body:          bytes.NewReader(n.ProcXML),
+		ContentLength: int64(len(n.ProcXML)),
+	}, nil
+}
+
+// =============================================================================
+
+// ownNFe returns the note when it is of the account rawAccount and the
+// account belongs to the client of ctx.
+func (s *server) ownNFe(ctx context.Context, rawAccount, rawID string) (emit.NFe, bool, error) {
+	accountID, err := parseID(rawAccount)
+	if err != nil {
+		return emit.NFe{}, false, err
+	}
+	id, err := parseID(rawID)
+	if err != nil {
+		return emit.NFe{}, false, err
+	}
+
+	n, err := s.Emit.ForClient(ctx, client(ctx).ID, id)
+	if errors.Is(err, emit.ErrNotFound) {
+		return emit.NFe{}, false, nil
+	}
+	if err != nil {
+		return emit.NFe{}, false, err
+	}
+	if n.AccountID != accountID {
+		return emit.NFe{}, false, nil
+	}
+	return n, true, nil
+}
+
+// toNote turns the request into the note dfe builds. It is the only place
+// that knows both shapes; the decimals are the only fields that can fail.
+func toNote(r gen.NFeRequest) (dfe.NoteInput, dfe.Problems) {
+	var problems dfe.Problems
+	decimal := func(item int, field, s string) dfe.Decimal {
+		d, err := dfe.ParseDecimal(s, 4)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("item %d: %s: %v", item, field, err))
+		}
+		return d
+	}
+
+	n := dfe.NoteInput{
+		NatOp:    r.NatOp,
+		Presence: r.Presence,
+		Recipient: dfe.Recipient{
+			CNPJ:    r.Recipient.Cnpj,
+			Name:    r.Recipient.Name,
+			IE:      r.Recipient.Ie,
+			Email:   r.Recipient.Email,
+			Address: toAddress(r.Recipient.Address),
+		},
+		DiscountCents:  r.DiscountCents,
+		FreightCents:   r.FreightCents,
+		InsuranceCents: r.InsuranceCents,
+		OtherCents:     r.OtherCents,
+		Transport: dfe.Transport{
+			Mode:        r.Transport.Mode,
+			CarrierCNPJ: r.Transport.CarrierCnpj,
+			CarrierName: r.Transport.CarrierName,
+			Volumes:     r.Transport.Volumes,
+		},
+		Extra: r.Extra,
+	}
+
+	if r.Items != nil {
+		n.Items = make([]dfe.Item, len(r.Items))
+	}
+	for i, it := range r.Items {
+		n.Items[i] = dfe.Item{
+			Code:           it.Code,
+			Description:    it.Description,
+			GTIN:           it.Gtin,
+			NCM:            it.Ncm,
+			CEST:           it.Cest,
+			CFOP:           it.Cfop,
+			Unit:           it.Unit,
+			Qty:            decimal(i+1, "quantidade", it.Qty),
+			UnitPrice:      decimal(i+1, "preço unitário", it.UnitPrice),
+			DiscountCents:  it.DiscountCents,
+			FreightCents:   it.FreightCents,
+			InsuranceCents: it.InsuranceCents,
+			OtherCents:     it.OtherCents,
+			Origin:         it.Origin,
+			CSOSN:          it.Csosn,
+			PISCST:         it.PisCst,
+			COFINSCST:      it.CofinsCst,
+		}
+	}
+
+	if r.Payments != nil {
+		n.Payments = make([]dfe.Payment, len(r.Payments))
+	}
+	for i, p := range r.Payments {
+		n.Payments[i] = dfe.Payment{Kind: p.Kind, Description: p.Description, AmountCents: p.AmountCents, Term: p.Term}
+	}
+
+	return n, problems
+}
+
+func toAddress(a gen.NFeAddress) dfe.Address {
+	return dfe.Address{
+		Street:     a.Street,
+		Number:     a.Number,
+		Complement: a.Complement,
+		District:   a.District,
+		CityCode:   a.CityCode,
+		CityName:   a.CityName,
+		UF:         a.Uf,
+		CEP:        a.Cep,
+		Phone:      a.Phone,
+	}
+}
+
+func nfeView(n emit.NFe) gen.NFe {
+	v := gen.NFe{
+		Id:          n.ID.String(),
+		Status:      gen.NFeStatus(n.Status),
+		Reference:   n.Reference,
+		Serie:       n.Serie,
+		Numero:      n.Numero,
+		Protocol:    n.Protocol,
+		LastCstat:   n.LastCStat,
+		LastMessage: n.LastMessage,
+		TotalCents:  n.TotalCents,
+		IssuedAt:    n.IssuedAt,
+		Stuck:       n.Stuck,
+		Seq:         n.Seq,
+		CreatedAt:   n.CreatedAt,
+	}
+	if n.Key != "" {
+		v.Key = &n.Key
+	}
+	return v
+}

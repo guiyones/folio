@@ -4,7 +4,8 @@ info:
   version: 0.1.0
   description: |
     Motor fiscal próprio. Nesta versão, o folio busca na SEFAZ (NFeDistribuicaoDFe)
-    as notas emitidas contra o CNPJ de cada conta e as entrega por cursor.
+    as notas emitidas contra o CNPJ de cada conta e as entrega por cursor, e emite NF-e
+    pela conta (`/v1/accounts/{id}/nfe`), numa fila que reserva o número e envia à SEFAZ.
 
     Toda chamada leva `Authorization: Bearer fk_...`. Cada chave só enxerga as contas
     ligadas ao cliente dela; uma conta ou nota de outro cliente responde 404.
@@ -241,6 +242,119 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/Internal" }
+  /v1/accounts/{id}/nfe:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+    post:
+      operationId: createNFe
+      summary: Pede a emissão de uma NF-e pela conta
+      description: |
+        A nota é conferida na hora e entra na fila; o folio reserva o número e envia à
+        SEFAZ em seguida. Acompanhe por `GET /nfe/{nfeId}` ou pelo cursor de `GET /nfe`.
+
+        Reenviar o mesmo pedido com a mesma `Idempotency-Key` devolve a mesma nota, sem
+        criar outra. A mesma chave com outro conteúdo responde 409.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Identifica o pedido do seu lado, como o número do pedido
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NFeRequest"
+      responses:
+        "202":
+          description: A nota entrou na fila (ou já estava, com esta chave)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NFe"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422":
+          description: A nota tem problemas; nada entrou na fila
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Problems"
+        "500": { $ref: "#/components/responses/Internal" }
+    get:
+      operationId: listNFe
+      summary: Lista as NF-e emitidas pela conta que mudaram depois do cursor
+      parameters:
+        - name: after
+          in: query
+          description: O next_after da página anterior; 0 começa do início
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+      responses:
+        "200":
+          description: Até limit notas, da mudança mais antiga para a mais nova
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NFeList"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /v1/accounts/{id}/nfe/{nfeId}:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+      - $ref: "#/components/parameters/NFeID"
+    get:
+      operationId: getNFe
+      summary: Mostra uma NF-e emitida pela conta
+      responses:
+        "200":
+          description: A nota
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NFe"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /v1/accounts/{id}/nfe/{nfeId}/xml:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+      - $ref: "#/components/parameters/NFeID"
+    get:
+      operationId: getNFeXML
+      summary: Baixa o XML autorizado da NF-e (nfeProc, com o protocolo)
+      responses:
+        "200":
+          description: O nfeProc
+          content:
+            application/xml:
+              schema:
+                type: string
+                format: binary
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
 components:
   securitySchemes:
     bearer:
@@ -249,6 +363,13 @@ components:
   parameters:
     ID:
       name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    NFeID:
+      name: nfeId
       in: path
       required: true
       schema:
@@ -455,3 +576,258 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Event"
+    Problems:
+      type: object
+      required: [error, problems]
+      properties:
+        error:
+          type: string
+        problems:
+          type: array
+          description: Tudo o que precisa ser corrigido, na ordem dos campos
+          items:
+            type: string
+    NFeStatus:
+      type: string
+      description: |
+        na_fila (esperando a vez), enviando, verificando (perguntando à SEFAZ o que
+        aconteceu), autorizada, rejeitada, denegada, cancelando, cancelada.
+      enum: [na_fila, enviando, verificando, autorizada, rejeitada, denegada, cancelando, cancelada]
+    NFe:
+      type: object
+      required: [id, status, reference, serie, numero, key, protocol, last_cstat, last_message, total_cents, issued_at, stuck, seq, created_at]
+      properties:
+        id:
+          type: string
+        status:
+          $ref: "#/components/schemas/NFeStatus"
+        reference:
+          type: string
+          description: A referência enviada no pedido
+        serie:
+          type: integer
+          nullable: true
+          description: Nula até o folio reservar o número
+        numero:
+          type: integer
+          format: int64
+          nullable: true
+          description: Nulo até o folio reservar o número
+        key:
+          type: string
+          nullable: true
+          description: Chave de acesso, 44 dígitos; nula até o folio reservar o número
+        protocol:
+          type: string
+          description: Protocolo de autorização da SEFAZ
+        last_cstat:
+          type: string
+          description: Último código de situação da SEFAZ
+        last_message:
+          type: string
+          description: Último motivo da SEFAZ, ou o que o folio está esperando
+        total_cents:
+          type: integer
+          format: int64
+          description: Valor total da nota (vNF), em centavos
+        issued_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Data de emissão; nula até o folio reservar o número
+        stuck:
+          type: boolean
+          description: A nota parou depois de muitas tentativas e espera o suporte
+        seq:
+          type: integer
+          format: int64
+          description: Posição no cursor de mudanças
+        created_at:
+          type: string
+          format: date-time
+    NFeList:
+      type: object
+      required: [items, next_after]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NFe"
+        next_after:
+          type: integer
+          format: int64
+    NFeRequest:
+      type: object
+      description: |
+        A nota, no mesmo formato do docs/exemplos/nota.json que o terminal lê. Os
+        valores em dinheiro vão em centavos; quantidade e preço unitário, como texto
+        com até 4 casas ("2.0000").
+      required: [nat_op, presence, recipient, items, transport, payments]
+      properties:
+        reference:
+          type: string
+          description: Livre, para você achar a nota depois (o número do pedido, por exemplo)
+          x-go-type-skip-optional-pointer: true
+        nat_op:
+          type: string
+          description: Natureza da operação
+        presence:
+          type: integer
+          description: indPres
+        recipient:
+          $ref: "#/components/schemas/NFeRecipient"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NFeItem"
+        discount_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        freight_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        insurance_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        other_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        transport:
+          $ref: "#/components/schemas/NFeTransport"
+        payments:
+          type: array
+          items:
+            $ref: "#/components/schemas/NFePayment"
+        extra:
+          type: string
+          description: Informações complementares (infCpl)
+          x-go-type-skip-optional-pointer: true
+    NFeAddress:
+      type: object
+      required: [street, number, district, city_code, city_name, uf, cep]
+      properties:
+        street:
+          type: string
+        number:
+          type: string
+        complement:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        district:
+          type: string
+        city_code:
+          type: integer
+          description: Código IBGE do município, 7 dígitos
+        city_name:
+          type: string
+        uf:
+          type: string
+        cep:
+          type: string
+        phone:
+          type: string
+          x-go-type-skip-optional-pointer: true
+    NFeRecipient:
+      type: object
+      required: [cnpj, name, address]
+      properties:
+        cnpj:
+          type: string
+        name:
+          type: string
+        ie:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        email:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        address:
+          $ref: "#/components/schemas/NFeAddress"
+    NFeItem:
+      type: object
+      required: [code, description, ncm, cfop, unit, qty, unit_price, origin, csosn, pis_cst, cofins_cst]
+      properties:
+        code:
+          type: string
+        description:
+          type: string
+        gtin:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        ncm:
+          type: string
+        cest:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        cfop:
+          type: string
+        unit:
+          type: string
+        qty:
+          type: string
+          example: "2.0000"
+        unit_price:
+          type: string
+          example: "10.0000"
+        discount_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        freight_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        insurance_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        other_cents:
+          type: integer
+          format: int64
+          x-go-type-skip-optional-pointer: true
+        origin:
+          type: integer
+        csosn:
+          type: string
+        pis_cst:
+          type: string
+        cofins_cst:
+          type: string
+    NFeTransport:
+      type: object
+      required: [mode]
+      properties:
+        mode:
+          type: integer
+          nullable: true
+          description: modFrete (9 = sem frete)
+        carrier_cnpj:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        carrier_name:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        volumes:
+          type: integer
+          x-go-type-skip-optional-pointer: true
+    NFePayment:
+      type: object
+      required: [kind, amount_cents]
+      properties:
+        kind:
+          type: string
+          description: tPag
+        description:
+          type: string
+          x-go-type-skip-optional-pointer: true
+        amount_cents:
+          type: integer
+          format: int64
+        term:
+          type: integer
+          description: indPag, 0 ou 1
+          x-go-type-skip-optional-pointer: true

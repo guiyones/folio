@@ -19,6 +19,7 @@ import (
 	"github.com/guiyones/folio/dfe/dfetest"
 	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/apiclient"
+	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/httpapi"
 	"github.com/guiyones/folio/internal/note"
 	"github.com/guiyones/folio/internal/platform/crypt"
@@ -40,6 +41,7 @@ type api struct {
 	accounts *account.Store
 	notes    *note.Store
 	clients  *apiclient.Store
+	emit     *emit.Store
 	box      *crypt.Box
 	now      time.Time
 }
@@ -58,11 +60,12 @@ func setup(t *testing.T) *api {
 		t.Fatalf("box: %v", err)
 	}
 
-	a := &api{t: t, db: conn, accounts: account.NewStore(conn), notes: note.NewStore(conn), clients: apiclient.NewStore(conn), box: box, now: t0}
+	a := &api{t: t, db: conn, accounts: account.NewStore(conn), notes: note.NewStore(conn), clients: apiclient.NewStore(conn), emit: emit.NewStore(conn), box: box, now: t0}
 	a.srv = httptest.NewServer(httpapi.New(httpapi.Deps{
 		Accounts: a.accounts,
 		Notes:    a.notes,
 		Clients:  a.clients,
+		Emit:     a.emit,
 		Box:      box,
 		Now:      func() time.Time { return a.now },
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),

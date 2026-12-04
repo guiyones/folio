@@ -1,5 +1,6 @@
-// Command folio is the fiscal engine: it serves the API and the SEFAZ scan,
-// administers clients and accounts, and runs one-off queries for proofs.
+// Command folio is the fiscal engine: it serves the API, the SEFAZ scan and
+// the NF-e emission, administers clients and accounts, and runs one-off
+// queries for proofs.
 package main
 
 import (
@@ -13,7 +14,7 @@ import (
 const usage = `uso: folio <modo> [opções]
 
 modos:
-  serve     sobe a API e a varredura
+  serve     sobe a API, a varredura e a emissão de NF-e
   admin     cadastra clientes, chaves, contas e certificados
   consulta  consulta a SEFAZ uma vez, sem banco (prova de conceito)
   sefaz     status do serviço e consulta de cadastro na SEFAZ
