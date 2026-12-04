@@ -79,6 +79,20 @@ make conferir-nfe XML=out/<chave>-assinada.xml   # schema oficial + assinatura
 
 Monta, assina e grava `out/<chave>-assinada.xml`; não envia à SEFAZ. Problemas da nota saem um por linha, sem gravar arquivo.
 
+### Emitir, reenviar e consultar uma NF-e
+
+```sh
+go run ./cmd/folio nfe emitir --pfx cert.pfx --emitente emitente.json --nota docs/exemplos/nota.json --serie 1 --numero 1 --amb 2
+go run ./cmd/folio nfe emitir --pfx cert.pfx --xml out/<chave>-assinada.xml      # reenvia a mesma nota
+go run ./cmd/folio nfe consultar --pfx cert.pfx --xml out/<chave>-assinada.xml
+```
+
+`emitir` monta, assina, grava `out/<chave>-assinada.xml` antes de enviar e, se a nota for autorizada, grava `out/<chave>-proc.xml` ao lado.
+
+`emitir --xml` reenvia um XML já assinado, sem montar outro: a chave e o cNF são os mesmos, então a SEFAZ nunca vê duas notas diferentes com o mesmo número. O ambiente vem do `tpAmb` da nota e a UF, da chave; o certificado precisa ser do CNPJ da chave. Não aceita junto as opções de montar (`--nota`, `--emitente`, `--numero`, `--serie`, `--amb`, `--out`). Use quando `consultar` responder que a SEFAZ não conhece a nota (217).
+
+`consultar` pergunta à SEFAZ pela nota assinada, no ambiente do `tpAmb` dela, e grava o `-proc.xml` se ela estiver autorizada. Rode-o sempre que um envio ficar sem resposta, antes de tentar de novo.
+
 ## Desenvolvimento
 
 ```sh

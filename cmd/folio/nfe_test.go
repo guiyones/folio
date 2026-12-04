@@ -299,14 +299,54 @@ func TestNfeEmitirNumberUsed(t *testing.T) {
 	fakeAuthorizer(t, func(action, key string) []byte {
 		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "539", "Duplicidade de NF-e com diferenca na Chave de Acesso", "000000000000000"))
 	})
-	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+	args, outDir := nfeArgs(t, "../../docs/exemplos/nota.json")
+
+	// An earlier note with the same number (another cNF, so another key) and
+	// one with another number.
+	if err := nfe(context.Background(), args, &bytes.Buffer{}); err != nil {
+		t.Fatalf("montar 7: %v", err)
+	}
+	earlier, err := filepath.Glob(filepath.Join(outDir, "*-assinada.xml"))
+	if err != nil || len(earlier) != 1 {
+		t.Fatalf("earlier = %v, err = %v", earlier, err)
+	}
+	other := slices.Clone(args)
+	other[slices.Index(other, "--numero")+1] = "8"
+	if err := nfe(context.Background(), other, &bytes.Buffer{}); err != nil {
+		t.Fatalf("montar 8: %v", err)
+	}
+
+	args[0] = "emitir"
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	got := out.String()
+	if !strings.Contains(got, "número 7 da série 1 já usado com outra chave (539).") {
+		t.Errorf("out = %q", got)
+	}
+	if want := "antes de trocar de número, consulte:\n  folio nfe consultar --pfx " + args[2] + " --xml " + earlier[0] + "\n"; !strings.Contains(got, want) {
+		t.Errorf("out = %q, want %q", got, want)
+	}
+	if n := strings.Count(got, "folio nfe consultar"); n != 1 {
+		t.Errorf("%d notes suggested, want only the earlier one: %q", n, got)
+	}
+}
+
+func TestNfeEmitirNumberUsedNoEarlier(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "539", "Duplicidade de NF-e com diferenca na Chave de Acesso", "000000000000000"))
+	})
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
 
 	var out bytes.Buffer
 	if err := nfe(context.Background(), args, &out); err == nil {
 		t.Fatal("expected an error")
 	}
-	if !strings.Contains(out.String(), "número já usado com outra chave: escolha outro --numero") {
-		t.Errorf("out = %q", out.String())
+	want := "não achei nota anterior com este número em " + outDir
+	if !strings.Contains(out.String(), want) || !strings.Contains(out.String(), "outro sistema") {
+		t.Errorf("out = %q, want %q", out.String(), want)
 	}
 }
 
@@ -473,7 +513,8 @@ func TestNfeConsultarNotFound(t *testing.T) {
 	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out); err != nil {
 		t.Fatalf("217 is information, not an error: %v", err)
 	}
-	if !strings.Contains(out.String(), "a SEFAZ não conhece esta nota (217): pode emitir de novo com o mesmo número") {
+	want := "a SEFAZ não conhece esta nota (217): reenvie a mesma nota com\n  folio nfe emitir --pfx " + pfx + " --xml " + signed + "\n"
+	if !strings.Contains(out.String(), want) {
 		t.Errorf("out = %q", out.String())
 	}
 }
@@ -619,4 +660,93 @@ func TestNfeConsultarHasNoAmb(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "-amb") {
 		t.Errorf("err = %v, want unknown flag -amb", err)
 	}
+}
+
+func TestNfeEmitirResend(t *testing.T) {
+	pfx, signed := signedFile(t)
+	want, err := dfe.NoteKey(mustRead(t, signed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	fakeAuthorizer(t, func(action, key string) []byte {
+		sent = append(sent, key)
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", "141260000000005"))
+	})
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"emitir", "--pfx", pfx, "--xml", signed}, &out); err != nil {
+		t.Fatalf("nfe emitir --xml: %v\n%s", err, out.String())
+	}
+	if !slices.Equal(sent, []string{want}) {
+		t.Errorf("keys sent = %v, want [%s]", sent, want)
+	}
+	if !strings.Contains(out.String(), "autorizada, protocolo 141260000000005") {
+		t.Errorf("out = %q", out.String())
+	}
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(signed), "*-assinada.xml"))
+	if err != nil || len(files) != 1 {
+		t.Errorf("signed files = %v, err = %v, want only the one resent", files, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(signed), want+"-proc.xml")); err != nil {
+		t.Errorf("proc: %v", err)
+	}
+}
+
+func TestNfeEmitirResendDuplicate(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "204", "Duplicidade de NF-e", "000000000000000"))
+	})
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"emitir", "--pfx", pfx, "--xml", signed}, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if want := "nota já autorizada com esta chave (204); para buscar o protocolo, consulte:\n  folio nfe consultar --pfx " + pfx + " --xml " + signed; !strings.Contains(out.String(), want) {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestNfeEmitirResendRefusesBuildOptions(t *testing.T) {
+	pfx, signed := signedFile(t)
+	requests := 0
+	fakeAuthorizer(t, func(string, string) []byte { requests++; return nil })
+
+	err := nfe(context.Background(), []string{"emitir", "--pfx", pfx, "--xml", signed, "--numero", "8", "--amb", "1"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--amb, --numero") {
+		t.Errorf("err = %v", err)
+	}
+	err = nfe(context.Background(), []string{"montar", "--pfx", pfx, "--xml", signed}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "-xml") {
+		t.Errorf("montar --xml: err = %v", err)
+	}
+	if requests != 0 {
+		t.Errorf("%d requests reached SEFAZ", requests)
+	}
+}
+
+func TestNfeEmitirResendWrongCertificate(t *testing.T) {
+	pfx, signed := signedFile(t)
+	requests := 0
+	fakeAuthorizer(t, func(string, string) []byte { requests++; return nil })
+	other, pass := dfetest.NewCert(t, "12345678000195", time.Now().AddDate(1, 0, 0))
+	t.Setenv("FOLIO_PFX_PASSWORD", pass)
+	if err := os.WriteFile(pfx, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err := nfe(context.Background(), []string{"emitir", "--pfx", pfx, "--xml", signed}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "a nota é de 11222333000181, mas o certificado é de 12345678000195") || requests != 0 {
+		t.Errorf("err = %v, requests = %d", err, requests)
+	}
+}
+
+func mustRead(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

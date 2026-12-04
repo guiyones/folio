@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/guiyones/folio/dfe"
@@ -28,8 +29,10 @@ var waitFn = func(ctx context.Context, d time.Duration) error {
 
 const (
 	nfeUsage = "uso: folio nfe <montar|emitir> --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]\n" +
+		"     folio nfe emitir --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
 		"     folio nfe consultar --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
-		"montar assina a nota sem enviar; emitir assina e autoriza na SEFAZ; consultar pergunta à SEFAZ pela nota já assinada"
+		"montar assina a nota sem enviar; emitir assina e autoriza na SEFAZ (com --xml, reenvia a nota já assinada, com a mesma chave);\n" +
+		"consultar pergunta à SEFAZ pela nota já assinada"
 
 	// pendingTries is how many times emitir asks for the lot result.
 	pendingTries = 5
@@ -57,7 +60,8 @@ func nfe(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // issue is montar and emitir: both build and sign the note and keep the
-// signed XML; emitir then sends it.
+// signed XML; emitir then sends it. emitir --xml sends again a note already
+// signed, with the same key, instead of building another.
 func issue(ctx context.Context, sub string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("nfe "+sub, flag.ContinueOnError)
 	flags.SetOutput(out)
@@ -68,11 +72,31 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 	numero := flags.Int("numero", 0, "número da nota (obrigatório)")
 	amb := flags.Int("amb", 2, "ambiente: 1 produção, 2 homologação")
 	outDir := flags.String("out", "out", "pasta onde gravar os XMLs")
+	xmlPath := new(string)
+	if sub == "emitir" {
+		xmlPath = flags.String("xml", "", "reenvia este XML assinado, out/<chave>-assinada.xml, sem montar outro")
+	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil // Parse already printed the options
 		}
 		return fmt.Errorf("nfe %s: %w", sub, err)
+	}
+	if *xmlPath != "" {
+		var build []string
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "pfx" && f.Name != "xml" {
+				build = append(build, "--"+f.Name)
+			}
+		})
+		if len(build) > 0 {
+			return fmt.Errorf("--xml reenvia a nota já assinada; não use junto com %s", strings.Join(build, ", "))
+		}
+		if *pfxPath == "" {
+			flags.Usage()
+			return errors.New("--pfx é obrigatório")
+		}
+		return resend(ctx, *pfxPath, *xmlPath, out)
 	}
 	if *pfxPath == "" || *notePath == "" || *numero <= 0 {
 		flags.Usage()
@@ -96,8 +120,8 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	if time.Now().After(cert.NotAfter) {
-		return fmt.Errorf("certificado vencido em %s", cert.NotAfter.Local().Format("02/01/2006"))
+	if err := checkExpiry(cert); err != nil {
+		return err
 	}
 	if emitter.CNPJ != cert.CNPJ {
 		return fmt.Errorf("o %s é de %s, mas o certificado é de %s", filepath.Base(*emitPath), emitter.CNPJ, cert.CNPJ)
@@ -142,6 +166,50 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 		return err
 	}
 	return send(ctx, client, signed, built.Key, *pfxPath, name, out)
+}
+
+// resend sends again the note signed in signedName, kept by montar or
+// emitir, without building another: same key, same cNF. The environment is
+// the note's tpAmb and the authorizer the one of the UF in its key.
+func resend(ctx context.Context, pfxPath, signedName string, out io.Writer) error {
+	signed, err := os.ReadFile(signedName)
+	if err != nil {
+		return fmt.Errorf("lendo %s: %w", filepath.Base(signedName), err)
+	}
+	key, err := dfe.NoteKey(signed)
+	if err != nil {
+		return err
+	}
+	env, err := dfe.NoteEnv(signed)
+	if err != nil {
+		return err
+	}
+	cert, err := loadCert(pfxPath)
+	if err != nil {
+		return err
+	}
+	if err := checkExpiry(cert); err != nil {
+		return err
+	}
+	if cnpj := key[6:20]; cnpj != cert.CNPJ {
+		return fmt.Errorf("a nota é de %s, mas o certificado é de %s", cnpj, cert.CNPJ)
+	}
+
+	client, err := keyClient(cert, int(env), key)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "chave %s\n", key)
+	return send(ctx, client, signed, key, pfxPath, signedName, out)
+}
+
+// checkExpiry refuses a certificate past its validity: SEFAZ would refuse
+// the signature.
+func checkExpiry(cert *dfe.Certificate) error {
+	if time.Now().After(cert.NotAfter) {
+		return fmt.Errorf("certificado vencido em %s", cert.NotAfter.Local().Format("02/01/2006"))
+	}
+	return nil
 }
 
 // sefazClient is the client for the authorizer of the IBGE code uf in the
@@ -221,14 +289,13 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 			fmt.Fprintf(out, "resposta inesperada da SEFAZ (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(pfxPath, signedName))
 			return errors.New("resposta inesperada da SEFAZ")
 		}
-		fmt.Fprintf(out, "a SEFAZ não conhece esta nota (%s): pode emitir de novo com o mesmo número\n", r.CStat)
+		fmt.Fprintf(out, "a SEFAZ não conhece esta nota (%s): reenvie a mesma nota com\n  folio nfe emitir --pfx %s --xml %s\n", r.CStat, pfxPath, signedName)
 		return nil
 	case dfe.OutcomeDenied:
 		fmt.Fprintf(out, "denegada (%s): %s\n", r.CStat, r.Motivo)
 		return errors.New("nota denegada")
 	case dfe.OutcomeNumberUsed:
-		fmt.Fprintln(out, "número já usado com outra chave: escolha outro --numero")
-		return errors.New("número já usado")
+		return numberUsed(key, pfxPath, signedName, out)
 	case dfe.OutcomeDuplicate:
 		fmt.Fprintf(out, "nota já autorizada com esta chave (%s); para buscar o protocolo, consulte:\n  %s\n", r.CStat, consultarCmd(pfxPath, signedName))
 		return errors.New("nota já autorizada com esta chave")
@@ -241,6 +308,41 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 	}
 	fmt.Fprintf(out, "rejeitada (%s): %s\n", r.CStat, r.Motivo)
 	return errors.New("nota rejeitada")
+}
+
+// numberUsed explains a 539: the series and number of key went with another
+// key. Before a new number is chosen, the notes signed with the same series
+// and number in the folder of signedName should be looked up, since one of
+// them may be authorized.
+func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
+	serie, numero := strings.TrimLeft(key[22:25], "0"), strings.TrimLeft(key[25:34], "0")
+	if serie == "" {
+		serie = "0"
+	}
+	fmt.Fprintf(out, "número %s da série %s já usado com outra chave (539).\n", numero, serie)
+
+	dir := filepath.Dir(signedName)
+	files, err := filepath.Glob(filepath.Join(dir, "*-assinada.xml"))
+	if err != nil {
+		return fmt.Errorf("procurando a nota anterior em %s: %w", dir, err)
+	}
+	var found int
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("lendo %s: %w", filepath.Base(f), err)
+		}
+		other, err := dfe.NoteKey(data)
+		if err != nil || other == key || other[22:34] != key[22:34] {
+			continue // a file that is not a signed note is not the earlier note
+		}
+		found++
+		fmt.Fprintf(out, "antes de trocar de número, consulte:\n  %s\n", consultarCmd(pfxPath, f))
+	}
+	if found == 0 {
+		fmt.Fprintf(out, "não achei nota anterior com este número em %s; antes de trocar de número, confira se esta venda já não foi emitida por outro sistema\n", dir)
+	}
+	return errors.New("número já usado")
 }
 
 // consultar asks SEFAZ about a signed note kept by montar or emitir and, if
