@@ -39,6 +39,15 @@ func AccessKey(p KeyParts) (string, error) {
 	return base + string(rune('0'+checkDigit(base))), nil
 }
 
+// KeyUF returns the IBGE code of the state (cUF) in the first two digits of
+// the 44-digit access key: the emitter's UF.
+func KeyUF(key string) (int, error) {
+	if !keyRE.MatchString(key) {
+		return 0, fmt.Errorf("chave %q não tem 44 dígitos", key)
+	}
+	return int(key[0]-'0')*10 + int(key[1]-'0'), nil
+}
+
 // checkDigit is the modulo 11 digit, weights 2 to 9 from right to left.
 // A remainder of 0 or 1 gives 0.
 func checkDigit(digits string) int {

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/guiyones/folio/dfe"
@@ -138,33 +137,40 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 		return nil
 	}
 
-	client, err := sefazClient(cert, *amb, built.Key)
+	client, err := keyClient(cert, *amb, built.Key)
 	if err != nil {
 		return err
 	}
 	return send(ctx, client, signed, built.Key, name, out)
 }
 
-// sefazClient is the client for the authorizer of the UF in the first two
-// digits of key (the cUF, the emitter's UF).
-func sefazClient(cert *dfe.Certificate, amb int, key string) (*dfe.Client, error) {
-	uf, err := strconv.Atoi(key[:2])
-	if err != nil {
-		return nil, fmt.Errorf("UF da chave %q: %w", key, err)
-	}
+// sefazClient is the client for the authorizer of the IBGE code uf in the
+// environment amb, and that authorizer.
+func sefazClient(cert *dfe.Certificate, amb, uf int) (*dfe.Client, dfe.Authorizer, error) {
 	a, err := authorizerFor(uf, dfe.Env(amb))
 	if err != nil {
-		return nil, fmt.Errorf("autorizador: uf[%d]: %w", uf, err)
+		return nil, dfe.Authorizer{}, fmt.Errorf("autorizador: uf[%d]: %w", uf, err)
 	}
 	roots, err := sefazRootsFn()
 	if err != nil {
-		return nil, fmt.Errorf("raízes da SEFAZ: %w", err)
+		return nil, dfe.Authorizer{}, fmt.Errorf("raízes da SEFAZ: %w", err)
 	}
 	client, err := dfe.NewClient(cert, dfe.Env(amb), dfe.WithRootCAs(roots), dfe.WithAuthorizer(a))
 	if err != nil {
-		return nil, fmt.Errorf("cliente da SEFAZ: %w", err)
+		return nil, dfe.Authorizer{}, fmt.Errorf("cliente da SEFAZ: %w", err)
 	}
-	return client, nil
+	return client, a, nil
+}
+
+// keyClient is sefazClient for the authorizer of the emitter's UF, the cUF
+// of key.
+func keyClient(cert *dfe.Certificate, amb int, key string) (*dfe.Client, error) {
+	uf, err := dfe.KeyUF(key)
+	if err != nil {
+		return nil, err
+	}
+	client, _, err := sefazClient(cert, amb, uf)
+	return client, err
 }
 
 // send authorizes the signed note and, while the lot is pending, asks for
@@ -260,7 +266,7 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	client, err := sefazClient(cert, *amb, key)
+	client, err := keyClient(cert, *amb, key)
 	if err != nil {
 		return err
 	}

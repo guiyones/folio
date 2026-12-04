@@ -116,3 +116,15 @@ func TestRandomCNF(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyUF(t *testing.T) {
+	uf, err := dfe.KeyUF("41261211222333000181550010000000071123456780")
+	if err != nil || uf != 41 {
+		t.Errorf("KeyUF = %d, %v, want 41", uf, err)
+	}
+	for _, bad := range []string{"", "41", "4126121122233300018155001000000007112345678x"} {
+		if _, err := dfe.KeyUF(bad); err == nil {
+			t.Errorf("KeyUF(%q): no error", bad)
+		}
+	}
+}

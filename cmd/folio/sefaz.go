@@ -66,17 +66,9 @@ func sefaz(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("--emitente só grava o emitente do próprio certificado (%s), não de %s", cert.CNPJ, *cnpj)
 	}
 
-	a, err := authorizerFor(*uf, dfe.Env(*amb))
+	client, a, err := sefazClient(cert, *amb, *uf)
 	if err != nil {
-		return fmt.Errorf("autorizador: uf[%d]: %w", *uf, err)
-	}
-	roots, err := sefazRootsFn()
-	if err != nil {
-		return fmt.Errorf("raízes da SEFAZ: %w", err)
-	}
-	client, err := dfe.NewClient(cert, dfe.Env(*amb), dfe.WithRootCAs(roots), dfe.WithAuthorizer(a))
-	if err != nil {
-		return fmt.Errorf("cliente da SEFAZ: %w", err)
+		return err
 	}
 
 	if sub == "status" {
