@@ -1,0 +1,132 @@
+package dfe
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+const consultaAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4/nfeConsultaNF"
+
+// cStatNaoConsta is the lookup answer for a key SEFAZ does not have.
+const cStatNaoConsta = "217"
+
+// xmlProt is the part of protNFe the result needs.
+type xmlProt struct {
+	ChNFe    string `xml:"infProt>chNFe"`
+	DhRecbto string `xml:"infProt>dhRecbto"`
+	NProt    string `xml:"infProt>nProt"`
+	CStat    string `xml:"infProt>cStat"`
+	XMotivo  string `xml:"infProt>xMotivo"`
+}
+
+// ConsultaProtocolo asks the authorizer about the note key, whose signed
+// XML is signed, and returns the result of its protNFe. The events the
+// answer may carry, such as a cancellation, are ignored. A key SEFAZ does
+// not have gives OutcomeNotFound.
+func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key string) (AuthResult, error) {
+	if c.auth == nil {
+		return AuthResult{}, ErrNoAuthorizer
+	}
+	nfe, noteKey, err := noteOf(signed)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	if key != noteKey {
+		return AuthResult{}, fmt.Errorf("a chave %q não é a da nota assinada (%s)", key, noteKey)
+	}
+
+	msg := fmt.Sprintf(`<consSitNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">`+
+		`<tpAmb>%d</tpAmb><xServ>CONSULTAR</xServ><chNFe>%s</chNFe></consSitNFe>`, c.env, key)
+	body := `<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4">` + msg + `</nfeDadosMsg>`
+
+	data, err := c.call(ctx, c.auth.ConsultaProtocolo, consultaAction, []byte(body))
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: %w", err)
+	}
+
+	var ret struct {
+		CStat   string   `xml:"cStat"`
+		XMotivo string   `xml:"xMotivo"`
+		Prot    *xmlProt `xml:"protNFe"`
+	}
+	found, err := decodeFirst(data, "retConsSitNFe", &ret)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("lendo retConsSitNFe: %w", err)
+	}
+	if !found {
+		return AuthResult{}, fmt.Errorf("a resposta não tem retConsSitNFe")
+	}
+
+	if ret.Prot != nil {
+		r, err := protResult(data, nfe, key, *ret.Prot)
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: %w", err)
+		}
+		return r, nil
+	}
+
+	r := AuthResult{CStat: strings.TrimSpace(ret.CStat), Motivo: strings.TrimSpace(ret.XMotivo)}
+	switch r.CStat {
+	case cStatNaoConsta:
+		r.Outcome = OutcomeNotFound
+	case cStatParalisadoMomento, cStatParalisadoSemPrev:
+		r.Outcome = OutcomeUnavailable
+	default:
+		if o := protOutcome(r.CStat); o == OutcomeAuthorized || o == OutcomeDenied {
+			return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: situação %s sem protNFe", r.CStat)
+		}
+		r.Outcome = OutcomeRejected
+	}
+	return r, nil
+}
+
+// protOutcome maps the cStat of a protNFe.
+func protOutcome(cStat string) Outcome {
+	switch cStat {
+	case "100", "150":
+		return OutcomeAuthorized
+	case "110", "301", "302", "303":
+		return OutcomeDenied
+	case "204":
+		return OutcomeDuplicate
+	case "539":
+		return OutcomeNumberUsed
+	case cStatParalisadoMomento, cStatParalisadoSemPrev:
+		return OutcomeUnavailable
+	}
+	return OutcomeRejected
+}
+
+// protResult turns the protNFe p of the answer data about the note nfe
+// into a result. When the note was authorized or denied, ProcXML joins
+// nfe and the protNFe, copied byte for byte because SEFAZ signs it.
+func protResult(data, nfe []byte, key string, p xmlProt) (AuthResult, error) {
+	if ch := strings.TrimSpace(p.ChNFe); ch != key {
+		return AuthResult{}, fmt.Errorf("o protNFe é da chave %q, não da nota %s", ch, key)
+	}
+
+	r := AuthResult{
+		CStat:    strings.TrimSpace(p.CStat),
+		Motivo:   strings.TrimSpace(p.XMotivo),
+		Protocol: strings.TrimSpace(p.NProt),
+	}
+	r.Outcome = protOutcome(r.CStat)
+	if s := strings.TrimSpace(p.DhRecbto); s != "" {
+		at, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("dhRecbto %q do protNFe: %w", s, err)
+		}
+		r.At = at
+	}
+
+	if r.Outcome == OutcomeAuthorized || r.Outcome == OutcomeDenied {
+		prot, err := rawElement(data, "protNFe")
+		if err != nil {
+			return AuthResult{}, err
+		}
+		r.ProcXML = []byte(`<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">` + string(nfe) + string(prot) + `</nfeProc>`)
+	}
+	return r, nil
+}

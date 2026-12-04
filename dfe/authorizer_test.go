@@ -107,6 +107,7 @@ func authClient(t *testing.T, h dfetest.Handler) (*dfe.Client, *dfetest.Server) 
 		t.Fatal(err)
 	}
 	a.StatusServico, a.ConsultaCadastro = srv.URL, srv.URL
+	a.Autorizacao, a.RetAutorizacao, a.ConsultaProtocolo = srv.URL, srv.URL, srv.URL
 
 	c, err := dfe.NewClient(cert, dfe.Homologation, dfe.WithAuthorizer(a), dfe.WithRootCAs(srv.Roots))
 	if err != nil {

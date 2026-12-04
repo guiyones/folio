@@ -1,0 +1,101 @@
+package dfe_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/dfe/dfetest"
+)
+
+const actionConsulta = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4/nfeConsultaNF"
+
+func TestConsultaProtocolo(t *testing.T) {
+	key, signed := signedNote(t)
+	prot := dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", nProt)
+	// A cancelled note also carries its procEventoNFe, which this lookup ignores.
+	evento := `<procEventoNFe versao="1.00"><evento versao="1.00"><infEvento Id="ID110111` + key + `01">` +
+		`<chNFe>` + key + `</chNFe><tpEvento>110111</tpEvento></infEvento></evento></procEventoNFe>`
+	c, srv := authClient(t, answer(dfetest.ConsultaResponse("101", "Cancelamento de NF-e homologado", key, prot, evento)))
+
+	r, err := c.ConsultaProtocolo(context.Background(), signed, key)
+	if err != nil {
+		t.Fatalf("consulta: %v", err)
+	}
+	if r.Outcome != dfe.OutcomeAuthorized || r.CStat != "100" || r.Protocol != nProt || r.At.IsZero() {
+		t.Errorf("result = %+v", r)
+	}
+	checkProc(t, r.ProcXML, signed, prot)
+
+	reqs := srv.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("got %d requests, want 1", len(reqs))
+	}
+	if reqs[0].Action != actionConsulta {
+		t.Errorf("action = %q", reqs[0].Action)
+	}
+	contains(t, string(reqs[0].Body),
+		`<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4">`+
+			`<consSitNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><tpAmb>2</tpAmb>`+
+			`<xServ>CONSULTAR</xServ><chNFe>`+key+`</chNFe></consSitNFe></nfeDadosMsg>`)
+}
+
+func TestConsultaProtocoloCodes(t *testing.T) {
+	key, signed := signedNote(t)
+
+	tests := []struct {
+		name  string
+		cStat string
+		prot  string
+		want  dfe.Outcome
+	}{
+		{name: "217-nao-consta", cStat: "217", want: dfe.OutcomeNotFound},
+		{name: "110-denegada", cStat: "110", prot: "110", want: dfe.OutcomeDenied},
+		{name: "108-paralisado", cStat: "108", want: dfe.OutcomeUnavailable},
+		{name: "226-uf-diverge", cStat: "226", want: dfe.OutcomeRejected},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var prot string
+			if tt.prot != "" {
+				prot = dfetest.ProtNFe(key, tt.prot, "motivo", nProt)
+			}
+			c, _ := authClient(t, answer(dfetest.ConsultaResponse(tt.cStat, "motivo", key, prot, "")))
+
+			r, err := c.ConsultaProtocolo(context.Background(), signed, key)
+			if err != nil {
+				t.Fatalf("consulta: %v", err)
+			}
+			if r.Outcome != tt.want || r.CStat != tt.cStat {
+				t.Errorf("result = %+v, want outcome %d", r, tt.want)
+			}
+			if (tt.prot != "") != (r.ProcXML != nil) {
+				t.Errorf("ProcXML = %.60s", r.ProcXML)
+			}
+		})
+	}
+}
+
+func TestConsultaProtocoloRefusesOtherKey(t *testing.T) {
+	_, signed := signedNote(t)
+	c, srv := authClient(t, answer(nil))
+
+	if _, err := c.ConsultaProtocolo(context.Background(), signed, key); err == nil {
+		t.Error("accepted a key that is not the note's")
+	}
+	if len(srv.Requests()) != 0 {
+		t.Error("an invalid call reached SEFAZ")
+	}
+}
+
+func TestConsultaProtocoloFault(t *testing.T) {
+	k, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.Fault("soap:Receiver", "erro interno")))
+
+	_, err := c.ConsultaProtocolo(context.Background(), signed, k)
+	var f *dfe.FaultError
+	if !errors.As(err, &f) {
+		t.Errorf("err = %v, want FaultError", err)
+	}
+}

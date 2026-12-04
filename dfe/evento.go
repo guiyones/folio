@@ -31,6 +31,13 @@ var brazil = time.FixedZone("BRT", -3*60*60)
 // loteSeq tells apart the lots sent in the same millisecond.
 var loteSeq atomic.Uint64
 
+// newIDLote returns an idLote for a lot of events or notes. idLote (up to 15
+// digits) only has to be unique per sender: the clock in milliseconds plus a
+// counter for lots sent in the same millisecond.
+func newIDLote() int64 {
+	return time.Now().UnixMilli()*100 + int64(loteSeq.Add(1)%100)
+}
+
 // EventResult is the answer of SEFAZ to an event. Duplicate means the event
 // was already registered, which counts as success. XML is the procEventoNFe,
 // the signed event followed by the retEvento; it is nil for a duplicate,
@@ -77,11 +84,8 @@ func (c *Client) Ciencia(ctx context.Context, cnpj, key string, at time.Time) (E
 		return EventResult{}, fmt.Errorf("assinando o evento: %w", err)
 	}
 
-	// idLote (up to 15 digits) only has to be unique per sender: the clock in
-	// milliseconds plus a counter for lots sent in the same millisecond.
-	idLote := time.Now().UnixMilli()*100 + int64(loteSeq.Add(1)%100)
 	lote := fmt.Sprintf(`<envEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><idLote>%d</idLote>%s</envEvento>`,
-		idLote, signed)
+		newIDLote(), signed)
 	body := `<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">` + lote + `</nfeDadosMsg>`
 
 	data, err := c.call(ctx, c.endpoints.RecepcaoEvento, eventoAction, []byte(body))

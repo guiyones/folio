@@ -1,0 +1,198 @@
+package dfe
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Outcome is what an authorization answer means for the note.
+type Outcome int
+
+// Outcomes of Autorizar, RetAutorizacao and ConsultaProtocolo, from the
+// cStat SEFAZ returns.
+const (
+	OutcomeAuthorized  Outcome = iota + 1 // 100, 150
+	OutcomeDenied                         // 110, 301, 302, 303
+	OutcomeRejected                       // qualquer outra recusa da nota ou do lote
+	OutcomePending                        // 103: lote recebido, buscar pelo recibo
+	OutcomeDuplicate                      // 204: já existe nota com esta chave
+	OutcomeNumberUsed                     // 539: número já usado com outra chave
+	OutcomeUnavailable                    // 108, 109: SEFAZ fora do ar
+	OutcomeNotFound                       // 217: a consulta não achou a chave
+)
+
+// AuthResult is the answer of SEFAZ about one note. CStat and Motivo are the
+// ones of the protNFe when the answer carries one, otherwise of the lot or
+// lookup. At is the dhRecbto of the protNFe. ProcXML is the nfeProc, the
+// signed note followed by the protNFe, only when OutcomeAuthorized or
+// OutcomeDenied.
+type AuthResult struct {
+	Outcome                         Outcome
+	CStat, Motivo, Protocol, Recibo string
+	At                              time.Time
+	ProcXML                         []byte
+}
+
+// cStat values of the lot in NFeAutorizacao4 and NFeRetAutorizacao4.
+const (
+	cStatLoteRecebido      = "103"
+	cStatLoteProcessado    = "104"
+	cStatLoteProcessando   = "105"
+	cStatParalisadoMomento = "108"
+	cStatParalisadoSemPrev = "109"
+)
+
+const (
+	autorizacaoAction    = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"
+	retAutorizacaoAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRetAutorizacao4/nfeRetAutorizacaoLote"
+)
+
+// reciboRE matches nRec, the 15 digits of a lot receipt.
+var reciboRE = regexp.MustCompile(`^[0-9]{15}$`)
+
+// retLote is what retEnviNFe and retConsReciNFe have in common.
+type retLote struct {
+	CStat   string   `xml:"cStat"`
+	XMotivo string   `xml:"xMotivo"`
+	NRec    string   `xml:"nRec"`        // retConsReciNFe
+	InfRec  string   `xml:"infRec>nRec"` // retEnviNFe, asynchronous
+	Prot    *xmlProt `xml:"protNFe"`
+}
+
+// Autorizar sends the signed note (from SignNFe) to the authorizer in a
+// synchronous lot of one. A lot processed at once (104) gives the result of
+// the protNFe; a lot only received (103) gives OutcomePending with the
+// receipt, to ask for with RetAutorizacao. Transport errors, SOAP Faults and unreadable
+// answers come back as error.
+func (c *Client) Autorizar(ctx context.Context, signed []byte) (AuthResult, error) {
+	if c.auth == nil {
+		return AuthResult{}, ErrNoAuthorizer
+	}
+	nfe, key, err := noteOf(signed)
+	if err != nil {
+		return AuthResult{}, err
+	}
+
+	msg := fmt.Sprintf(`<enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><idLote>%d</idLote>`+
+		`<indSinc>1</indSinc>%s</enviNFe>`, newIDLote(), nfe)
+	body := `<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4">` + msg + `</nfeDadosMsg>`
+
+	data, err := c.call(ctx, c.auth.Autorizacao, autorizacaoAction, []byte(body))
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("NFeAutorizacao4: %w", err)
+	}
+
+	var ret retLote
+	found, err := decodeFirst(data, "retEnviNFe", &ret)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("lendo retEnviNFe: %w", err)
+	}
+	if !found {
+		return AuthResult{}, fmt.Errorf("a resposta não tem retEnviNFe")
+	}
+
+	r, err := loteResult(data, nfe, key, ret, strings.TrimSpace(ret.InfRec), cStatLoteRecebido)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("NFeAutorizacao4: %w", err)
+	}
+	return r, nil
+}
+
+// RetAutorizacao asks for the result of the lot with receipt recibo, which
+// carried the signed note. A lot still being processed (105) gives OutcomePending
+// again.
+func (c *Client) RetAutorizacao(ctx context.Context, signed []byte, recibo string) (AuthResult, error) {
+	if c.auth == nil {
+		return AuthResult{}, ErrNoAuthorizer
+	}
+	if !reciboRE.MatchString(recibo) {
+		return AuthResult{}, fmt.Errorf("recibo %q precisa ter 15 dígitos", recibo)
+	}
+	nfe, key, err := noteOf(signed)
+	if err != nil {
+		return AuthResult{}, err
+	}
+
+	msg := fmt.Sprintf(`<consReciNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">`+
+		`<tpAmb>%d</tpAmb><nRec>%s</nRec></consReciNFe>`, c.env, recibo)
+	body := `<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRetAutorizacao4">` + msg + `</nfeDadosMsg>`
+
+	data, err := c.call(ctx, c.auth.RetAutorizacao, retAutorizacaoAction, []byte(body))
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("NFeRetAutorizacao4: %w", err)
+	}
+
+	var ret retLote
+	found, err := decodeFirst(data, "retConsReciNFe", &ret)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("lendo retConsReciNFe: %w", err)
+	}
+	if !found {
+		return AuthResult{}, fmt.Errorf("a resposta não tem retConsReciNFe")
+	}
+
+	nRec := strings.TrimSpace(ret.NRec)
+	if nRec == "" {
+		nRec = recibo
+	}
+	r, err := loteResult(data, nfe, key, ret, nRec, cStatLoteProcessando)
+	if err != nil {
+		return AuthResult{}, fmt.Errorf("NFeRetAutorizacao4: %w", err)
+	}
+	return r, nil
+}
+
+// loteResult reads the lot status: 104 gives the result of the protNFe,
+// pending (103 when sending, 105 when asking) gives OutcomePending with the
+// receipt, 108 and 109 OutcomeUnavailable, and anything else OutcomeRejected.
+func loteResult(data, nfe []byte, key string, ret retLote, recibo, pending string) (AuthResult, error) {
+	cStat := strings.TrimSpace(ret.CStat)
+	r := AuthResult{CStat: cStat, Motivo: strings.TrimSpace(ret.XMotivo), Recibo: recibo}
+
+	switch cStat {
+	case cStatLoteProcessado:
+		if ret.Prot == nil {
+			return AuthResult{}, fmt.Errorf("lote processado (104) sem protNFe")
+		}
+		p, err := protResult(data, nfe, key, *ret.Prot)
+		if err != nil {
+			return AuthResult{}, err
+		}
+		p.Recibo = recibo
+		return p, nil
+	case pending:
+		if recibo == "" {
+			return AuthResult{}, fmt.Errorf("lote pendente (%s) sem recibo", cStat)
+		}
+		r.Outcome = OutcomePending
+	case cStatParalisadoMomento, cStatParalisadoSemPrev:
+		r.Outcome = OutcomeUnavailable
+	default:
+		r.Outcome = OutcomeRejected
+	}
+	return r, nil
+}
+
+// noteOf returns the <NFe> element of signed, without an XML declaration
+// that may precede it, and the access key in its infNFe Id.
+func noteOf(signed []byte) ([]byte, string, error) {
+	nfe, err := rawElement(signed, "NFe")
+	if err != nil {
+		return nil, "", fmt.Errorf("nota assinada: %w", err)
+	}
+	var inf struct {
+		ID string `xml:"Id,attr"`
+	}
+	found, err := decodeFirst(nfe, "infNFe", &inf)
+	if err != nil {
+		return nil, "", fmt.Errorf("nota assinada: lendo infNFe: %w", err)
+	}
+	key, ok := strings.CutPrefix(inf.ID, "NFe")
+	if !found || !ok || !keyRE.MatchString(key) {
+		return nil, "", fmt.Errorf("nota assinada: infNFe sem Id NFe seguido da chave (Id %q)", inf.ID)
+	}
+	return nfe, key, nil
+}
