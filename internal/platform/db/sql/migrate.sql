@@ -114,3 +114,18 @@ CREATE TABLE note_events (
 	PRIMARY KEY (id),
 	CONSTRAINT note_events_key UNIQUE (note_id, type, seq, origin)
 );
+
+-- Version: 1.03
+-- Description: Create emitters and let an account opt out of the scan
+ALTER TABLE accounts ADD COLUMN scan_enabled BOOLEAN NOT NULL DEFAULT true;
+
+CREATE TABLE emitters (
+	account_id     UUID        NOT NULL REFERENCES accounts (id),
+	data           JSONB       NOT NULL,
+	serie          INT         NOT NULL CHECK (serie BETWEEN 0 AND 999),
+	next_number    BIGINT      NOT NULL CHECK (next_number BETWEEN 1 AND 999999999),
+	blocked_reason TEXT        NOT NULL DEFAULT '',
+	updated_at     TIMESTAMPTZ NOT NULL,
+
+	PRIMARY KEY (account_id)
+);

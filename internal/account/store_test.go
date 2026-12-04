@@ -325,3 +325,50 @@ func TestCanScan(t *testing.T) {
 		t.Errorf("due: err = %v", err)
 	}
 }
+
+func TestClaimSkipsScanDisabled(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := account.NewStore(db)
+	ctx := context.Background()
+
+	a, err := st.Create(ctx, newAccount(newClient(t, db, "cadim")), now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	box, err := crypt.NewBox("k1", bytes.Repeat([]byte{3}, 32))
+	if err != nil {
+		t.Fatalf("box: %v", err)
+	}
+	pfx, pass := dfetest.NewCert(t, a.CNPJ, now.AddDate(1, 0, 0))
+	if _, err := account.UploadCertificate(ctx, st, box, a, pfx, pass, now); err != nil {
+		t.Fatalf("certificate: %v", err)
+	}
+
+	if err := st.SetScanEnabled(ctx, a.ID, false); err != nil {
+		t.Fatalf("disabling scan: %v", err)
+	}
+	if _, found, err := st.Claim(ctx, now, now.Add(time.Hour)); err != nil || found {
+		t.Errorf("claim = found %v, err %v; want none", found, err)
+	}
+	a, err = st.ByID(ctx, a.ID)
+	if err != nil {
+		t.Fatalf("by id: %v", err)
+	}
+	if a.ScanEnabled {
+		t.Error("ScanEnabled = true, want false")
+	}
+	if err := st.CanScan(ctx, a, now); !errors.Is(err, account.ErrScanDisabled) {
+		t.Errorf("can scan: err = %v, want ErrScanDisabled", err)
+	}
+
+	if err := st.SetScanEnabled(ctx, a.ID, true); err != nil {
+		t.Fatalf("enabling scan: %v", err)
+	}
+	if _, found, err := st.Claim(ctx, now, now.Add(time.Hour)); err != nil || !found {
+		t.Errorf("claim = found %v, err %v; want the account", found, err)
+	}
+	if err := st.SetScanEnabled(ctx, uuid.NewV7(), true); !errors.Is(err, account.ErrNotFound) {
+		t.Errorf("unknown account: err = %v, want ErrNotFound", err)
+	}
+}

@@ -19,12 +19,14 @@ var (
 	ErrInvalid       = errors.New("conta inválida")
 	ErrPaused        = errors.New("a conta está pausada")
 	ErrTooSoon       = errors.New("a SEFAZ ainda não pode ser consultada de novo")
+	ErrScanDisabled  = errors.New("a consulta da conta está desligada")
 )
 
 // Account is a CNPJ that folio queries in one SEFAZ environment. UltNSU is
 // the last NSU already stored; NextScanAt is the earliest time the scan may
 // call SEFAZ again. Notes issued before CienciaCutoff never get an automatic
-// Ciência da Operação.
+// Ciência da Operação. An account with ScanEnabled false is never scanned
+// (it only issues notes).
 type Account struct {
 	ID            uuid.UUID
 	Name          string
@@ -37,6 +39,7 @@ type Account struct {
 	LastCStat     string
 	LastMessage   string
 	Paused        bool
+	ScanEnabled   bool
 	AutoCiencia   bool
 	CienciaCutoff time.Time
 	CreatedAt     time.Time

@@ -1,0 +1,115 @@
+package emit_test
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/emit"
+	"github.com/guiyones/folio/internal/platform/db/dbtest"
+	"github.com/jmoiron/sqlx"
+)
+
+var now = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+
+func newAccount(t *testing.T, db *sqlx.DB) account.Account {
+	t.Helper()
+	client := uuid.NewV7()
+	if _, err := db.Exec(`INSERT INTO clients (id, name, created_at) VALUES ($1, $2, $3)`, client.String(), "cadim", now); err != nil {
+		t.Fatalf("inserting client: %v", err)
+	}
+	a, err := account.NewStore(db).Create(context.Background(), account.NewAccount{
+		Name: "Franquia", CNPJ: "11222333000181", UF: 41, Env: dfe.Homologation, ClientID: client,
+	}, now)
+	if err != nil {
+		t.Fatalf("creating account: %v", err)
+	}
+	return a
+}
+
+func emitter() dfe.Emitter {
+	return dfe.Emitter{
+		Name: "Franquia Ltda", Fantasy: "Franquia", IE: "1234567890", CRT: 1,
+		Address: dfe.Address{Street: "Rua A", Number: "10", District: "Centro", CityCode: 4106902, CityName: "Curitiba", UF: "PR", CEP: "80000000"},
+	}
+}
+
+func TestPutEmitterRoundTrip(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := emit.NewStore(db)
+	ctx := context.Background()
+	a := newAccount(t, db)
+
+	if err := st.PutEmitter(ctx, a, emitter(), 1, 57, now); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	got, err := st.Emitter(ctx, a.ID)
+	if err != nil {
+		t.Fatalf("emitter: %v", err)
+	}
+
+	want := emit.Emitter{AccountID: a.ID, Data: emitter(), Serie: 1, NextNumber: 57, UpdatedAt: got.UpdatedAt}
+	want.Data.CNPJ = a.CNPJ
+	if !got.UpdatedAt.Equal(now) {
+		t.Errorf("UpdatedAt = %v, want %v", got.UpdatedAt, now)
+	}
+	if !reflect.DeepEqual(want, got) {
+		t.Errorf("emitter = %+v, want %+v", got, want)
+	}
+}
+
+func TestPutEmitterClearsBlock(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := emit.NewStore(db)
+	ctx := context.Background()
+	a := newAccount(t, db)
+
+	if err := st.PutEmitter(ctx, a, emitter(), 1, 1, now); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE emitters SET blocked_reason = 'numeração incerta' WHERE account_id = $1`, a.ID.String()); err != nil {
+		t.Fatalf("blocking: %v", err)
+	}
+	if err := st.PutEmitter(ctx, a, emitter(), 1, 2, now.Add(time.Hour)); err != nil {
+		t.Fatalf("put again: %v", err)
+	}
+
+	got, err := st.Emitter(ctx, a.ID)
+	if err != nil {
+		t.Fatalf("emitter: %v", err)
+	}
+	if got.BlockedReason != "" || got.NextNumber != 2 {
+		t.Errorf("emitter = %+v, want block cleared and next number 2", got)
+	}
+}
+
+func TestPutEmitterWrongUF(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := emit.NewStore(db)
+	a := newAccount(t, db)
+
+	d := emitter()
+	d.Address.UF = "SC"
+	if err := st.PutEmitter(context.Background(), a, d, 1, 1, now); !errors.Is(err, emit.ErrInvalid) {
+		t.Errorf("err = %v, want ErrInvalid", err)
+	}
+}
+
+func TestEmitterMissing(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := emit.NewStore(db)
+	a := newAccount(t, db)
+
+	if _, err := st.Emitter(context.Background(), a.ID); !errors.Is(err, emit.ErrNoEmitter) {
+		t.Errorf("err = %v, want ErrNoEmitter", err)
+	}
+}

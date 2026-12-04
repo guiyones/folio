@@ -60,6 +60,31 @@ func TestAdminFlow(t *testing.T) {
 	run(t, "key-revoke", "--prefix", keyOut[:12])
 }
 
+func TestAdminEmitente(t *testing.T) {
+	_, url := dbtest.NewWithURL(t)
+	t.Setenv("FOLIO_DB_URL", url)
+
+	client := idRE.FindString(run(t, "client-create", "--name", "cadim"))
+	acc := idRE.FindString(run(t, "account-create", "--client", client, "--name", "Franquia", "--cnpj", "11222333000181", "--uf", "41", "--env", "2", "--consulta=false"))
+
+	path := t.TempDir() + "/emitente.json"
+	const data = `{"name":"Franquia Ltda","fantasy":"Franquia","ie":"1234567890","crt":1,
+		"address":{"street":"Rua A","number":"10","district":"Centro","city_code":4106902,"city_name":"Curitiba","uf":"PR","cep":"80000000"}}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatalf("writing emitente: %v", err)
+	}
+
+	got := run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "1", "--proximo", "57")
+	if want := "emitente gravado: série 1, próximo número 57\n"; got != want {
+		t.Errorf("emitente = %q, want %q", got, want)
+	}
+
+	var out bytes.Buffer
+	if err := admin(context.Background(), []string{"emitente", "--account", acc, "--emitente", path, "--serie", "1"}, &out); err == nil {
+		t.Error("emitente without --proximo succeeded")
+	}
+}
+
 func TestAdminErrors(t *testing.T) {
 	_, url := dbtest.NewWithURL(t)
 	t.Setenv("FOLIO_DB_URL", url)

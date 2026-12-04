@@ -42,6 +42,7 @@ func (s *Store) Create(ctx context.Context, na NewAccount, now time.Time) (Accou
 		Env:           na.Env,
 		UltNSU:        na.StartNSU,
 		NextScanAt:    now,
+		ScanEnabled:   true,
 		AutoCiencia:   true,
 		CienciaCutoff: now,
 		CreatedAt:     now,
@@ -49,9 +50,9 @@ func (s *Store) Create(ctx context.Context, na NewAccount, now time.Time) (Accou
 
 	const qa = `
 	INSERT INTO accounts
-		(id, name, cnpj, uf, env, ult_nsu, next_scan_at, auto_ciencia, ciencia_cutoff, created_at)
+		(id, name, cnpj, uf, env, ult_nsu, next_scan_at, scan_enabled, auto_ciencia, ciencia_cutoff, created_at)
 	VALUES
-		(:id, :name, :cnpj, :uf, :env, :ult_nsu, :next_scan_at, :auto_ciencia, :ciencia_cutoff, :created_at)`
+		(:id, :name, :cnpj, :uf, :env, :ult_nsu, :next_scan_at, :scan_enabled, :auto_ciencia, :ciencia_cutoff, :created_at)`
 
 	const ql = `INSERT INTO client_accounts (client_id, account_id) VALUES ($1, $2)`
 
@@ -143,6 +144,18 @@ func (s *Store) SetPaused(ctx context.Context, id uuid.UUID, paused bool) error 
 	return db.MustAffect(res, ErrNotFound)
 }
 
+// SetScanEnabled turns the scan of the account on or off. An account with
+// the scan off is never queried at SEFAZ, but can still issue notes.
+func (s *Store) SetScanEnabled(ctx context.Context, id uuid.UUID, on bool) error {
+	const q = `UPDATE accounts SET scan_enabled = $2 WHERE id = $1`
+
+	res, err := s.db.ExecContext(ctx, q, id.String(), on)
+	if err != nil {
+		return fmt.Errorf("setting scan_enabled: %w", mapErr(err))
+	}
+	return db.MustAffect(res, ErrNotFound)
+}
+
 // PutCertificate stores c as the certificate of the account, replacing the
 // previous one.
 func (s *Store) PutCertificate(ctx context.Context, accountID uuid.UUID, c StoredCert) error {
@@ -209,7 +222,7 @@ func (s *Store) DeleteCertificate(ctx context.Context, accountID uuid.UUID) erro
 // =============================================================================
 
 const columns = `id, name, cnpj, uf, env, ult_nsu, next_scan_at, last_scan_at, last_cstat,
-	last_message, paused, auto_ciencia, ciencia_cutoff, created_at`
+	last_message, paused, scan_enabled, auto_ciencia, ciencia_cutoff, created_at`
 
 type dbAccount struct {
 	ID            string       `db:"id"`
@@ -223,6 +236,7 @@ type dbAccount struct {
 	LastCStat     string       `db:"last_cstat"`
 	LastMessage   string       `db:"last_message"`
 	Paused        bool         `db:"paused"`
+	ScanEnabled   bool         `db:"scan_enabled"`
 	AutoCiencia   bool         `db:"auto_ciencia"`
 	CienciaCutoff time.Time    `db:"ciencia_cutoff"`
 	CreatedAt     time.Time    `db:"created_at"`
@@ -240,6 +254,7 @@ func toDB(a Account) dbAccount {
 		LastCStat:     a.LastCStat,
 		LastMessage:   a.LastMessage,
 		Paused:        a.Paused,
+		ScanEnabled:   a.ScanEnabled,
 		AutoCiencia:   a.AutoCiencia,
 		CienciaCutoff: a.CienciaCutoff,
 		CreatedAt:     a.CreatedAt,
@@ -267,6 +282,7 @@ func (row dbAccount) toAccount() (Account, error) {
 		LastCStat:     row.LastCStat,
 		LastMessage:   row.LastMessage,
 		Paused:        row.Paused,
+		ScanEnabled:   row.ScanEnabled,
 		AutoCiencia:   row.AutoCiencia,
 		CienciaCutoff: row.CienciaCutoff,
 		CreatedAt:     row.CreatedAt,

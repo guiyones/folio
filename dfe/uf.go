@@ -20,3 +20,10 @@ func siglaOf(code int) string {
 	}
 	return ""
 }
+
+// UFCode returns the IBGE code of the state acronym, and false for an
+// unknown acronym.
+func UFCode(sigla string) (int, bool) {
+	code, ok := ufCodes[sigla]
+	return code, ok
+}

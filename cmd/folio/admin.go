@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/apiclient"
+	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/crypt"
 	"github.com/guiyones/folio/internal/platform/db"
 )
@@ -25,8 +27,10 @@ comandos:
   client-create  --name                      cria um cliente da API
   key-create     --client                    cria uma chave de API (mostrada uma vez só)
   key-revoke     --prefix                    revoga uma chave pelo começo dela
-  account-create --client --name --cnpj --uf --env [--nsu]
+  account-create --client --name --cnpj --uf --env [--nsu] [--consulta=false]
                                              cria uma conta ligada ao cliente
+  emitente       --account --emitente --serie --proximo [--consulta=false]
+                                             grava os dados do emitente e a numeração
   account-link   --account --client          dá acesso à conta a outro cliente
   account-pause  --account                   pausa a varredura da conta
   account-resume --account                   retoma a varredura da conta
@@ -63,6 +67,10 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		env       = fs.Int("env", 2, "ambiente: 1 produção, 2 homologação")
 		nsu       = fs.Int64("nsu", 0, "NSU de partida")
 		pfxPath   = fs.String("pfx", "", "arquivo .pfx")
+		emitPath  = fs.String("emitente", "", "arquivo JSON com os dados do emitente")
+		serie     = fs.Int("serie", 1, "série da NF-e")
+		proximo   = fs.Int64("proximo", 0, "número da próxima NF-e")
+		consulta  = fs.Bool("consulta", true, "a varredura de notas recebidas fica ligada")
 	)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -83,6 +91,7 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 
 	now := time.Now().UTC()
 	accounts := account.NewStore(conn)
+	emitters := emit.NewStore(conn)
 	clients := apiclient.NewStore(conn)
 
 	switch cmd {
@@ -132,7 +141,20 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if !*consulta {
+			if err := accounts.SetScanEnabled(ctx, a.ID, false); err != nil {
+				return err
+			}
+		}
 		fmt.Fprintf(out, "conta %s criada: %s\n", a.Name, a.ID)
+
+	case "emitente":
+		consultaSet := false
+		fs.Visit(func(f *flag.Flag) { consultaSet = consultaSet || f.Name == "consulta" })
+		return emitente(ctx, accounts, emitters, emitenteArgs{
+			account: *accountID, path: *emitPath, serie: *serie, next: *proximo,
+			scan: *consulta, scanSet: consultaSet,
+		}, now, out)
 
 	case "account-link":
 		aid, err := parseID("--account", *accountID)
@@ -181,6 +203,50 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		return fmt.Errorf("comando %q desconhecido", cmd)
 	}
 
+	return nil
+}
+
+type emitenteArgs struct {
+	account, path string
+	serie         int
+	next          int64
+	scan, scanSet bool
+}
+
+func emitente(ctx context.Context, accounts *account.Store, emitters *emit.Store, args emitenteArgs, now time.Time, out io.Writer) error {
+	id, err := parseID("--account", args.account)
+	if err != nil {
+		return err
+	}
+	if args.path == "" {
+		return errors.New("--emitente é obrigatório")
+	}
+	if args.next < 1 {
+		return errors.New("--proximo é obrigatório e começa em 1")
+	}
+
+	raw, err := os.ReadFile(args.path)
+	if err != nil {
+		return fmt.Errorf("lendo o emitente: %w", err)
+	}
+	var d dfe.Emitter
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return fmt.Errorf("emitente %s não é um JSON válido: %w", args.path, err)
+	}
+
+	a, err := accounts.ByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := emitters.PutEmitter(ctx, a, d, args.serie, args.next, now); err != nil {
+		return err
+	}
+	if args.scanSet {
+		if err := accounts.SetScanEnabled(ctx, id, args.scan); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(out, "emitente gravado: série %d, próximo número %d\n", args.serie, args.next)
 	return nil
 }
 
