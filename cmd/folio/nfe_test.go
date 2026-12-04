@@ -566,11 +566,7 @@ func TestExampleNCMInvalid(t *testing.T) {
 	if err := readJSON("../../docs/exemplos/nota-ncm-invalido.json", &n); err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, it := range n.Items {
-		found = found || it.NCM == "99999999"
-	}
-	if !found {
+	if !slices.ContainsFunc(n.Items, func(it dfe.Item) bool { return it.NCM == "99999999" }) {
 		t.Error("no item with NCM 99999999")
 	}
 }
