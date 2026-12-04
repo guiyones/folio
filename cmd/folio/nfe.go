@@ -130,7 +130,7 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 	// The signed note is kept before anything is sent, so "consultar" can
 	// settle a send that got no answer.
 	name := filepath.Join(*outDir, built.Key+"-assinada.xml")
-	if err := writeXML(*outDir, name, signed); err != nil {
+	if err := writeXML(name, signed); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "chave %s\n%s\n", built.Key, name)
@@ -196,7 +196,7 @@ func report(r dfe.AuthResult, key, signedName string, lookup bool, out io.Writer
 	switch r.Outcome {
 	case dfe.OutcomeAuthorized:
 		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
-		if err := writeXML(filepath.Dir(signedName), proc, r.ProcXML); err != nil {
+		if err := writeXML(proc, r.ProcXML); err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "autorizada, protocolo %s\n%s\n", r.Protocol, proc)
@@ -271,9 +271,10 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	return report(r, key, *xmlPath, true, out)
 }
 
-// writeXML writes data to name, in dir, which is created if needed. Both are
+// writeXML writes data to name, creating its folder if needed. Both are
 // private to the user: a signed note carries the client's data.
-func writeXML(dir, name string, data []byte) error {
+func writeXML(name string, data []byte) error {
+	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("criando %s: %w", dir, err)
 	}
