@@ -91,8 +91,9 @@ const (
 
 // Result is what the worker learned about a note. Status, CStat, Message,
 // NextTryAt and Stuck always replace the stored ones (Status is ignored when the
-// number is released); empty Protocol, Recibo and XMLs keep the stored ones.
-// Attempts is the note's attempts as the claim returned them: it fences the
+// number is released); empty Protocol, Recibo and XMLs keep the stored ones,
+// except that a note going to verificando drops its receipt: it is asked by
+// key from then on, and a 217 sends it again with a new lot. Attempts is the note's attempts as the claim returned them: it fences the
 // write, so a worker that overran its lease does not overwrite the worker
 // that claimed the note after it.
 type Result struct {
@@ -330,7 +331,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 	UPDATE emit_nfes SET
 		status = $2, last_cstat = $3, last_message = $4,
 		protocol = CASE WHEN CAST($5 AS TEXT) = '' THEN protocol ELSE $5 END,
-		recibo = CASE WHEN CAST($6 AS TEXT) = '' THEN recibo ELSE $6 END,
+		recibo = CASE WHEN CAST($2 AS TEXT) = 'verificando' THEN '' WHEN CAST($6 AS TEXT) = '' THEN recibo ELSE $6 END,
 		signed_xml = COALESCE($7, signed_xml),
 		proc_xml = COALESCE($8, proc_xml),
 		next_try_at = $9, stuck = $11, seq = nextval('emit_seq'), updated_at = $10
