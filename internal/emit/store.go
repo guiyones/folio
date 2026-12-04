@@ -92,6 +92,9 @@ const (
 // Result is what the worker learned about a note. Status, CStat, Message,
 // NextTryAt and Stuck always replace the stored ones (Status is ignored when the
 // number is released); empty Protocol, Recibo and XMLs keep the stored ones.
+// Attempts is the note's attempts as the claim returned them: it fences the
+// write, so a worker that overran its lease does not overwrite the worker
+// that claimed the note after it.
 type Result struct {
 	Status      Status
 	CStat       string
@@ -104,6 +107,7 @@ type Result struct {
 	Stuck       bool
 	Numbering   Numbering
 	BlockReason string
+	Attempts    int
 }
 
 // =============================================================================
@@ -310,7 +314,9 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 }
 
 // Record stores what the worker learned about the note id, with the
-// account's emitters row locked, and gives the note a new seq.
+// account's emitters row locked, and gives the note a new seq. It returns
+// ErrLost, and changes nothing, when the note's attempts are no longer
+// r.Attempts: another claim took the note since.
 func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Time) error {
 	if r.Numbering == Block && r.BlockReason == "" {
 		return fmt.Errorf("record: note[%s]: %w: bloqueio sem motivo", id, ErrInvalid)
@@ -328,7 +334,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		signed_xml = COALESCE($7, signed_xml),
 		proc_xml = COALESCE($8, proc_xml),
 		next_try_at = $9, stuck = $11, seq = nextval('emit_seq'), updated_at = $10
-	WHERE id = $1
+	WHERE id = $1 AND attempts = $12
 	RETURNING account_id, numero`
 
 	const qr = `
@@ -336,7 +342,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		status = 'na_fila', serie = NULL, numero = NULL, cnf = NULL, key = NULL, issued_at = NULL,
 		signed_xml = NULL, recibo = '', attempts = 0, stuck = false, last_cstat = $2, last_message = $3,
 		next_try_at = $4, seq = nextval('emit_seq'), updated_at = $5
-	WHERE id = $1`
+	WHERE id = $1 AND attempts = $6`
 
 	const qa = `UPDATE emitters SET next_number = GREATEST(next_number, $2 + 1) WHERE account_id = $1`
 	const qb = `UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`
@@ -348,8 +354,12 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		}
 
 		if r.Numbering == ReleaseNumber || r.Numbering == Block {
-			if _, err := tx.ExecContext(ctx, qr, id.String(), r.CStat, r.Message, next, now); err != nil {
+			res, err := tx.ExecContext(ctx, qr, id.String(), r.CStat, r.Message, next, now, r.Attempts)
+			if err != nil {
 				return fmt.Errorf("releasing the number: %w", db.Map(err))
+			}
+			if err := db.MustAffect(res, ErrLost); err != nil {
+				return err
 			}
 			if r.Numbering == Block {
 				if _, err := tx.ExecContext(ctx, qb, accountID, r.BlockReason); err != nil {
@@ -364,8 +374,11 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			Numero    sql.NullInt64 `db:"numero"`
 		}
 		err = tx.GetContext(ctx, &row, qu, id.String(), string(r.Status), r.CStat, r.Message, r.Protocol, r.Recibo,
-			r.SignedXML, r.ProcXML, next, now, r.Stuck)
-		if err != nil {
+			r.SignedXML, r.ProcXML, next, now, r.Stuck, r.Attempts)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrLost
+		case err != nil:
 			return fmt.Errorf("updating note: %w", db.Map(err))
 		}
 

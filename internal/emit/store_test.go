@@ -205,7 +205,7 @@ func TestRecordAuthorizedAdvances(t *testing.T) {
 	r := emit.Result{
 		Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e",
 		Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
-		NextTryAt: now, Numbering: emit.AdvanceNumber,
+		NextTryAt: now, Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts,
 	}
 	if err := f.st.Record(context.Background(), c.NFe.ID, r, now.Add(time.Second)); err != nil {
 		t.Fatalf("record: %v", err)
@@ -228,7 +228,7 @@ func TestRecordRejectedKeepsNumber(t *testing.T) {
 	f.create(t, "pedido-2", now)
 	first := f.claim(t, now)
 
-	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: now}
+	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: now, Attempts: first.NFe.Attempts}
 	if err := f.st.Record(context.Background(), first.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestRecordBlock(t *testing.T) {
 
 	r := emit.Result{
 		CStat: "539", Message: "Duplicidade de NF-e com diferença na Chave de Acesso",
-		NextTryAt: now, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave",
+		NextTryAt: now, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", Attempts: c.NFe.Attempts,
 	}
 	if err := f.st.Record(context.Background(), c.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
@@ -292,7 +292,7 @@ func TestAfterCursor(t *testing.T) {
 	}
 	cursor = page[0].Seq
 
-	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber}
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts}
 	if err := f.st.Record(ctx, n.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestClaimStuckHoldsAccount(t *testing.T) {
 	f.create(t, "pedido-2", now)
 	first := f.claim(t, now)
 
-	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true}
+	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, Attempts: first.NFe.Attempts}
 	if err := f.st.Record(ctx, first.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -450,9 +450,51 @@ func TestClaimFairBetweenAccounts(t *testing.T) {
 		if c.NFe.ID != id {
 			t.Fatalf("claim %d = %s (account %s), want %s", i, c.NFe.ID, c.NFe.AccountID, id)
 		}
-		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: at, Numbering: emit.AdvanceNumber}
+		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: at, Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts}
 		if err := f.st.Record(ctx, id, r, at); err != nil {
 			t.Fatalf("record: %v", err)
 		}
+	}
+}
+
+// TestRecordFence: a worker that overran its lease must not overwrite what
+// the worker that claimed the note after it recorded. The late Record gets
+// ErrLost, for a plain update and for a release alike, and the row keeps the
+// winner's state.
+func TestRecordFence(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	late := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+	later := now.Add(lease + time.Second)
+	winner := f.claim(t, later)
+	if winner.NFe.ID != late.NFe.ID || winner.NFe.Attempts != late.NFe.Attempts+1 {
+		t.Fatalf("second claim = %s attempts %d, want %s attempts %d", winner.NFe.ID, winner.NFe.Attempts, late.NFe.ID, late.NFe.Attempts+1)
+	}
+
+	won := emit.Result{
+		Status: emit.StatusAuthorized, CStat: "100", Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
+		NextTryAt: later, Numbering: emit.AdvanceNumber, Attempts: winner.NFe.Attempts,
+	}
+	if err := f.st.Record(ctx, winner.NFe.ID, won, later); err != nil {
+		t.Fatalf("winner record: %v", err)
+	}
+
+	lost := []emit.Result{
+		{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: later, Attempts: late.NFe.Attempts},
+		{CStat: "539", Message: "Duplicidade", NextTryAt: later, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", Attempts: late.NFe.Attempts},
+	}
+	for _, r := range lost {
+		if err := f.st.Record(ctx, late.NFe.ID, r, later.Add(time.Second)); !errors.Is(err, emit.ErrLost) {
+			t.Errorf("late record numbering %d: err = %v, want ErrLost", r.Numbering, err)
+		}
+	}
+
+	got := f.get(t, winner.NFe.ID)
+	if got.Status != emit.StatusAuthorized || got.LastCStat != "100" || got.Protocol != won.Protocol || got.Key != winner.NFe.Key {
+		t.Errorf("row after the late records = %+v, want the winner's", got)
+	}
+	if e := f.emitter(t); e.BlockedReason != "" || e.NextNumber != 8 {
+		t.Errorf("emitter = %+v, want not blocked and next 8", e)
 	}
 }

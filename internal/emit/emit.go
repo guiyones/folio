@@ -11,4 +11,8 @@ var (
 
 	ErrIdemConflict = errors.New("esta Idempotency-Key já foi usada com outro conteúdo")
 	ErrNotFound     = errors.New("nota não encontrada")
+
+	// ErrLost is returned by Record when the note was claimed again after
+	// the claim the result comes from: the late worker lost the note.
+	ErrLost = errors.New("a nota foi pega de novo por outra rodada")
 )
