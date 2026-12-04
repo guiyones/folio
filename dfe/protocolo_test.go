@@ -3,6 +3,7 @@ package dfe_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/guiyones/folio/dfe"
@@ -53,7 +54,6 @@ func TestConsultaProtocoloCodes(t *testing.T) {
 		{name: "217-nao-consta", cStat: "217", want: dfe.OutcomeNotFound},
 		{name: "110-denegada", cStat: "110", prot: "110", want: dfe.OutcomeDenied},
 		{name: "108-paralisado", cStat: "108", want: dfe.OutcomeUnavailable},
-		{name: "226-uf-diverge", cStat: "226", want: dfe.OutcomeRejected},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,6 +74,22 @@ func TestConsultaProtocoloCodes(t *testing.T) {
 				t.Errorf("ProcXML = %.60s", r.ProcXML)
 			}
 		})
+	}
+}
+
+func TestConsultaProtocoloLookupFailure(t *testing.T) {
+	key, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.ConsultaResponse("226", "Rejeicao: Codigo da UF do Emitente diverge da UF autorizadora", key, "", "")))
+
+	r, err := c.ConsultaProtocolo(context.Background(), signed, key)
+	if !errors.Is(err, dfe.ErrConsulta) {
+		t.Fatalf("err = %v, want ErrConsulta", err)
+	}
+	if !strings.Contains(err.Error(), "226") || !strings.Contains(err.Error(), "diverge da UF autorizadora") {
+		t.Errorf("err = %v, want cStat and xMotivo", err)
+	}
+	if r.Outcome != 0 || r.CStat != "" {
+		t.Errorf("result = %+v, want none", r)
 	}
 }
 

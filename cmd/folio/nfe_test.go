@@ -811,3 +811,19 @@ func TestNfeProcWriteFails(t *testing.T) {
 		})
 	}
 }
+
+func TestNfeConsultarLookupFailure(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("226", "Rejeicao: Codigo da UF do Emitente diverge da UF autorizadora", key, "", "")
+	})
+
+	var out bytes.Buffer
+	err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out)
+	if !errors.Is(err, dfe.ErrConsulta) || !strings.Contains(err.Error(), "226") {
+		t.Errorf("err = %v, want ErrConsulta with 226", err)
+	}
+	if strings.Contains(out.String(), "rejeitada") || (err != nil && strings.Contains(err.Error(), "rejeitada")) {
+		t.Errorf("a failed lookup called the note rejected: out = %q, err = %v", out.String(), err)
+	}
+}

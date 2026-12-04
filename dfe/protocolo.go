@@ -13,6 +13,11 @@ const consultaAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProto
 // cStatNaoConsta is the lookup answer for a key SEFAZ does not have.
 const cStatNaoConsta = "217"
 
+// ErrConsulta is returned by ConsultaProtocolo when SEFAZ answered without
+// a protNFe and with a status other than 217, 108 or 109 (such as 226, UF
+// do emitente diverge). It says nothing about the note: the lookup failed.
+var ErrConsulta = errors.New("a SEFAZ não respondeu pela nota")
+
 // xmlProt is the part of protNFe the result needs.
 type xmlProt struct {
 	ChNFe    string `xml:"infProt>chNFe"`
@@ -25,7 +30,8 @@ type xmlProt struct {
 // ConsultaProtocolo asks the authorizer about the note key, whose signed
 // XML is signed, and returns the result of its protNFe. The events the
 // answer may carry, such as a cancellation, are ignored. A key SEFAZ does
-// not have gives OutcomeNotFound.
+// not have gives OutcomeNotFound, and 108 and 109 OutcomeUnavailable. Any
+// other answer without protNFe is an error wrapping ErrConsulta.
 func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key string) (AuthResult, error) {
 	if c.auth == nil {
 		return AuthResult{}, ErrNoAuthorizer
@@ -76,9 +82,9 @@ func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key strin
 		r.Outcome = OutcomeUnavailable
 	default:
 		if o := protOutcome(r.CStat); o == OutcomeAuthorized || o == OutcomeDenied {
-			return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: situação %s sem protNFe", r.CStat)
+			return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: %w: situação %s sem protNFe", ErrConsulta, r.CStat)
 		}
-		r.Outcome = OutcomeRejected
+		return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: %w: %s: %s", ErrConsulta, r.CStat, r.Motivo)
 	}
 	return r, nil
 }
