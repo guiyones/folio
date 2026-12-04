@@ -376,3 +376,49 @@ func TestRetryClearsStuck(t *testing.T) {
 		t.Errorf("unknown note: err = %v, want ErrNotFound", err)
 	}
 }
+
+// TestClaimStuckHoldsAccount: a stuck note in enviando is still in doubt
+// (it may have been authorized), so the account sends nothing else until
+// an operator retries it; other accounts go on.
+func TestClaimStuckHoldsAccount(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	f.create(t, "pedido-1", now)
+	f.create(t, "pedido-2", now)
+	first := f.claim(t, now)
+
+	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true}
+	if err := f.st.Record(ctx, first.NFe.ID, r, now); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if got := f.get(t, first.NFe.ID); !got.Stuck {
+		t.Fatalf("note not stuck after Record: %+v", got)
+	}
+
+	other, _ := newClientAccount(t, f.db, "11444777000161")
+	if err := f.st.PutEmitter(ctx, other, emitter(), 1, 1, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	theirs, _, err := f.st.Create(ctx, other.ID, "pedido-1", "", noteInput("VENDA"), 1000, now)
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	later := now.Add(time.Hour)
+	if c := f.claim(t, later); c.NFe.ID != theirs.ID {
+		t.Errorf("claimed %s, want the other account's note %s", c.NFe.ID, theirs.ID)
+	}
+	if c, ok, err := f.st.Claim(ctx, later, lease); err != nil || ok {
+		t.Errorf("claim with the stuck note: got %s ok %v, %v; want nothing", c.NFe.ID, ok, err)
+	}
+
+	if err := f.st.Retry(ctx, first.NFe.ID, later); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	again := f.claim(t, later)
+	if again.NFe.ID != first.NFe.ID || *again.NFe.Numero != *first.NFe.Numero || again.NFe.Key != first.NFe.Key {
+		t.Errorf("after retry = %s numero %d key %s; want %s %d %s", again.NFe.ID, *again.NFe.Numero, again.NFe.Key,
+			first.NFe.ID, *first.NFe.Numero, first.NFe.Key)
+	}
+}

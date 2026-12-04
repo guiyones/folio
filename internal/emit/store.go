@@ -89,8 +89,8 @@ const (
 	Block
 )
 
-// Result is what the worker learned about a note. Status, CStat, Message
-// and NextTryAt always replace the stored ones (Status is ignored when the
+// Result is what the worker learned about a note. Status, CStat, Message,
+// NextTryAt and Stuck always replace the stored ones (Status is ignored when the
 // number is released); empty Protocol, Recibo and XMLs keep the stored ones.
 type Result struct {
 	Status      Status
@@ -101,6 +101,7 @@ type Result struct {
 	SignedXML   []byte
 	ProcXML     []byte
 	NextTryAt   time.Time
+	Stuck       bool
 	Numbering   Numbering
 	BlockReason string
 }
@@ -171,8 +172,9 @@ func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 
 // Claim takes the next note to send, one at a time per account. It locks
 // the emitters row of an account that is not blocked and has a note due,
-// skipping accounts another transaction holds. Inside it, the note in
-// enviando or verificando (not stuck) comes first, and only when due; with
+// skipping accounts another transaction holds. Inside it, a note in
+// enviando or verificando holds the account: it is taken when due and not
+// stuck, and otherwise nothing is (a stuck one waits for Retry). With
 // none, the oldest due note in the queue gets the next number reserved
 // (série, number, a random cNF, the key and issued_at now) and becomes
 // enviando. The note's attempts go up, next_try_at moves to now + lease,
@@ -191,15 +193,14 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
 				OR (n.status = 'na_fila' AND NOT EXISTS (
 					SELECT 1 FROM emit_nfes m
-					WHERE m.account_id = e.account_id
-						AND m.status IN ('enviando', 'verificando') AND NOT m.stuck))))
+					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando')))))
 	LIMIT 1
 	FOR UPDATE OF e SKIP LOCKED`
 
 	// The lock query read an older snapshot: under the lock, ask again.
 	const qf = `
-	SELECT id, next_try_at FROM emit_nfes
-	WHERE account_id = $1 AND status IN ('enviando', 'verificando') AND NOT stuck
+	SELECT id, next_try_at, stuck FROM emit_nfes
+	WHERE account_id = $1 AND status IN ('enviando', 'verificando')
 	ORDER BY created_at, id
 	LIMIT 1`
 
@@ -243,11 +244,14 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 		var flying struct {
 			ID        string    `db:"id"`
 			NextTryAt time.Time `db:"next_try_at"`
+			Stuck     bool      `db:"stuck"`
 		}
 		err = tx.GetContext(ctx, &flying, qf, er.AccountID)
 		switch {
 		case err == nil:
-			if flying.NextTryAt.After(now) {
+			// A note in doubt holds the account, even stuck: it may have
+			// been authorized, and then its number is used.
+			if flying.Stuck || flying.NextTryAt.After(now) {
 				return nil
 			}
 			if err := tx.GetContext(ctx, &row, qt, flying.ID, now.Add(lease), now); err != nil {
@@ -320,14 +324,14 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		recibo = CASE WHEN CAST($6 AS TEXT) = '' THEN recibo ELSE $6 END,
 		signed_xml = COALESCE($7, signed_xml),
 		proc_xml = COALESCE($8, proc_xml),
-		next_try_at = $9, seq = nextval('emit_seq'), updated_at = $10
+		next_try_at = $9, stuck = $11, seq = nextval('emit_seq'), updated_at = $10
 	WHERE id = $1
 	RETURNING account_id, numero`
 
 	const qr = `
 	UPDATE emit_nfes SET
 		status = 'na_fila', serie = NULL, numero = NULL, cnf = NULL, key = NULL, issued_at = NULL,
-		signed_xml = NULL, recibo = '', attempts = 0, last_cstat = $2, last_message = $3,
+		signed_xml = NULL, recibo = '', attempts = 0, stuck = false, last_cstat = $2, last_message = $3,
 		next_try_at = $4, seq = nextval('emit_seq'), updated_at = $5
 	WHERE id = $1`
 
@@ -357,7 +361,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			Numero    sql.NullInt64 `db:"numero"`
 		}
 		err = tx.GetContext(ctx, &row, qu, id.String(), string(r.Status), r.CStat, r.Message, r.Protocol, r.Recibo,
-			r.SignedXML, r.ProcXML, next, now)
+			r.SignedXML, r.ProcXML, next, now, r.Stuck)
 		if err != nil {
 			return fmt.Errorf("updating note: %w", db.Map(err))
 		}
