@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // ErrNotSOAP is returned when SEFAZ answers with something that is not a
@@ -120,6 +122,39 @@ func decodeFirst(data []byte, local string, v any) (bool, error) {
 				return false, err
 			}
 			return true, nil
+		}
+	}
+}
+
+// loteSeq tells apart the lots sent in the same millisecond.
+var loteSeq atomic.Uint64
+
+// newIDLote returns an idLote for a lot of events or notes. idLote (up to 15
+// digits) only has to be unique per sender: the clock in milliseconds plus a
+// counter for lots sent in the same millisecond.
+func newIDLote() int64 {
+	return time.Now().UnixMilli()*100 + int64(loteSeq.Add(1)%100)
+}
+
+// rawElement returns the bytes of the first element named local exactly as
+// SEFAZ sent them. Copying them, instead of canonicalizing in place, keeps
+// the SOAP namespaces out and SEFAZ's own signature on it verifiable.
+func rawElement(data []byte, local string) ([]byte, error) {
+	d := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		start := d.InputOffset()
+		tok, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("a resposta não tem %s", local)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lendo %s: %w", local, err)
+		}
+		if el, ok := tok.(xml.StartElement); ok && el.Name.Local == local {
+			if err := d.Skip(); err != nil {
+				return nil, fmt.Errorf("lendo %s: %w", local, err)
+			}
+			return bytes.Clone(data[start:d.InputOffset()]), nil
 		}
 	}
 }

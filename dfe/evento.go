@@ -1,14 +1,9 @@
 package dfe
 
 import (
-	"bytes"
 	"context"
-	"encoding/xml"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"sync/atomic"
 	"time"
 )
 
@@ -27,16 +22,6 @@ const cOrgaoAN = 91
 // brazil is the offset SEFAZ expects in dhEvento. Brazil has had no daylight
 // saving time since 2019.
 var brazil = time.FixedZone("BRT", -3*60*60)
-
-// loteSeq tells apart the lots sent in the same millisecond.
-var loteSeq atomic.Uint64
-
-// newIDLote returns an idLote for a lot of events or notes. idLote (up to 15
-// digits) only has to be unique per sender: the clock in milliseconds plus a
-// counter for lots sent in the same millisecond.
-func newIDLote() int64 {
-	return time.Now().UnixMilli()*100 + int64(loteSeq.Add(1)%100)
-}
 
 // EventResult is the answer of SEFAZ to an event. Duplicate means the event
 // was already registered, which counts as success. XML is the procEventoNFe,
@@ -139,27 +124,4 @@ func parseEventReturn(data, signed []byte) (EventResult, error) {
 	r.XML = []byte(`<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">` + string(signed) + string(retEvento) + `</procEventoNFe>`)
 
 	return r, nil
-}
-
-// rawElement returns the bytes of the first element named local exactly as
-// SEFAZ sent them. Copying them, instead of canonicalizing in place, keeps
-// the SOAP namespaces out and SEFAZ's own signature on it verifiable.
-func rawElement(data []byte, local string) ([]byte, error) {
-	d := xml.NewDecoder(bytes.NewReader(data))
-	for {
-		start := d.InputOffset()
-		tok, err := d.Token()
-		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("a resposta não tem %s", local)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("lendo %s: %w", local, err)
-		}
-		if el, ok := tok.(xml.StartElement); ok && el.Name.Local == local {
-			if err := d.Skip(); err != nil {
-				return nil, fmt.Errorf("lendo %s: %w", local, err)
-			}
-			return bytes.Clone(data[start:d.InputOffset()]), nil
-		}
-	}
 }
