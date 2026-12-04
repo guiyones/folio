@@ -17,7 +17,7 @@ modos:
   admin     cadastra clientes, chaves, contas e certificados
   consulta  consulta a SEFAZ uma vez, sem banco (prova de conceito)
   sefaz     status do serviço e consulta de cadastro na SEFAZ
-  nfe       monta e assina uma NF-e, sem enviar
+  nfe       monta, assina e emite uma NF-e; consulta uma nota assinada
 
 "folio <modo> -h" mostra as opções de cada modo.
 `

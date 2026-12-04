@@ -14,21 +14,54 @@ import (
 	"github.com/guiyones/folio/dfe"
 )
 
-// nfe builds and signs a note from the emitter and note files. It does not
-// send anything to SEFAZ.
-func nfe(_ context.Context, args []string, out io.Writer) error {
+// Replaced by the tests so the wait between lot lookups does not sleep.
+var waitFn = func(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+const (
+	nfeUsage = "uso: folio nfe <montar|emitir> --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]\n" +
+		"     folio nfe consultar --pfx arquivo.pfx --xml out/<chave>-assinada.xml [--amb 2]\n" +
+		"montar assina a nota sem enviar; emitir assina e autoriza na SEFAZ; consultar pergunta à SEFAZ pela nota já assinada"
+
+	// pendingTries is how many times emitir asks for the lot result.
+	pendingTries = 5
+	// pendingWait is the wait before each ask. SEFAZ's tMed is not read.
+	pendingWait = time.Second
+	// ufPR is the IBGE code of the authorizer: folio issues for Paraná.
+	ufPR = 41
+)
+
+// nfe builds, signs and, for emitir, authorizes a note, or asks SEFAZ about
+// one already signed (consultar).
+func nfe(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(out, "uso: folio nfe montar --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]")
+		fmt.Fprintln(out, nfeUsage)
 		if len(args) == 0 {
-			return errors.New("informe o subcomando: montar")
+			return errors.New("informe o subcomando: montar, emitir ou consultar")
 		}
 		return nil
 	}
-	if args[0] != "montar" {
-		return fmt.Errorf("subcomando %q desconhecido (use montar)", args[0])
+	switch args[0] {
+	case "montar", "emitir":
+		return issue(ctx, args[0], args[1:], out)
+	case "consultar":
+		return consultar(ctx, args[1:], out)
 	}
+	return fmt.Errorf("subcomando %q desconhecido (use montar, emitir ou consultar)", args[0])
+}
 
-	flags := flag.NewFlagSet("nfe montar", flag.ContinueOnError)
+// issue is montar and emitir: both build and sign the note and keep the
+// signed XML; emitir then sends it.
+func issue(ctx context.Context, sub string, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("nfe "+sub, flag.ContinueOnError)
 	flags.SetOutput(out)
 	pfxPath := flags.String("pfx", "", "arquivo .pfx do certificado A1 (obrigatório)")
 	emitPath := flags.String("emitente", "emitente.json", "arquivo .json do emitente")
@@ -36,12 +69,12 @@ func nfe(_ context.Context, args []string, out io.Writer) error {
 	serie := flags.Int("serie", 1, "série da nota")
 	numero := flags.Int("numero", 0, "número da nota (obrigatório)")
 	amb := flags.Int("amb", 2, "ambiente: 1 produção, 2 homologação")
-	outDir := flags.String("out", "out", "pasta onde gravar o XML assinado")
-	if err := flags.Parse(args[1:]); err != nil {
+	outDir := flags.String("out", "out", "pasta onde gravar os XMLs")
+	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil // Parse already printed the options
 		}
-		return fmt.Errorf("nfe montar: %w", err)
+		return fmt.Errorf("nfe %s: %w", sub, err)
 	}
 	if *pfxPath == "" || *notePath == "" || *numero <= 0 {
 		flags.Usage()
@@ -95,14 +128,149 @@ func nfe(_ context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	if err := os.MkdirAll(*outDir, 0o700); err != nil {
-		return fmt.Errorf("criando %s: %w", *outDir, err)
-	}
+	// The signed note is kept before anything is sent, so "consultar" can
+	// settle a send that got no answer.
 	name := filepath.Join(*outDir, built.Key+"-assinada.xml")
-	if err := os.WriteFile(name, signed, 0o600); err != nil {
-		return fmt.Errorf("gravando %s: %w", name, err)
+	if err := writeXML(*outDir, name, signed); err != nil {
+		return err
 	}
 	fmt.Fprintf(out, "chave %s\n%s\n", built.Key, name)
+	if sub == "montar" {
+		return nil
+	}
+
+	client, err := sefazClient(cert, *amb)
+	if err != nil {
+		return err
+	}
+	return send(ctx, client, signed, built.Key, name, out)
+}
+
+// sefazClient is the client for the authorizer of Paraná.
+func sefazClient(cert *dfe.Certificate, amb int) (*dfe.Client, error) {
+	a, err := authorizerFor(ufPR, dfe.Env(amb))
+	if err != nil {
+		return nil, fmt.Errorf("autorizador: uf[%d]: %w", ufPR, err)
+	}
+	roots, err := sefazRootsFn()
+	if err != nil {
+		return nil, fmt.Errorf("raízes da SEFAZ: %w", err)
+	}
+	client, err := dfe.NewClient(cert, dfe.Env(amb), dfe.WithRootCAs(roots), dfe.WithAuthorizer(a))
+	if err != nil {
+		return nil, fmt.Errorf("cliente da SEFAZ: %w", err)
+	}
+	return client, nil
+}
+
+// send authorizes the signed note and, while the lot is pending, asks for
+// its result up to pendingTries times.
+func send(ctx context.Context, client *dfe.Client, signed []byte, key, signedName string, out io.Writer) error {
+	r, err := client.Autorizar(ctx, signed)
+	for i := 0; err == nil && r.Outcome == dfe.OutcomePending && i < pendingTries; i++ {
+		if err = waitFn(ctx, pendingWait); err != nil {
+			break
+		}
+		r, err = client.RetAutorizacao(ctx, signed, r.Recibo)
+	}
+	if err != nil {
+		fmt.Fprintln(out, noAnswer(signedName))
+		return fmt.Errorf("nota não autorizada: %w", err)
+	}
+	return report(r, key, signedName, out)
+}
+
+// noAnswer is the line for a send whose result is not known.
+func noAnswer(signedName string) string {
+	return fmt.Sprintf("sem resposta da SEFAZ: rode \"folio nfe consultar --xml %s\" antes de tentar de novo", signedName)
+}
+
+// report prints what the answer means and writes the -proc.xml of an
+// authorized note next to signedName. Everything but an authorized note, and
+// the 217 of a lookup (information, not a failure), is an error.
+func report(r dfe.AuthResult, key, signedName string, out io.Writer) error {
+	switch r.Outcome {
+	case dfe.OutcomeAuthorized:
+		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
+		if err := writeXML(filepath.Dir(signedName), proc, r.ProcXML); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "autorizada, protocolo %s\n%s\n", r.Protocol, proc)
+		return nil
+	case dfe.OutcomeNotFound:
+		fmt.Fprintf(out, "a SEFAZ não conhece esta nota (%s): pode emitir de novo com o mesmo número\n", r.CStat)
+		return nil
+	case dfe.OutcomeDenied:
+		fmt.Fprintf(out, "denegada (%s): %s\n", r.CStat, r.Motivo)
+		return errors.New("nota denegada")
+	case dfe.OutcomeNumberUsed:
+		fmt.Fprintln(out, "número já usado com outra chave: escolha outro --numero")
+		return errors.New("número já usado")
+	case dfe.OutcomeDuplicate:
+		fmt.Fprintf(out, "nota já autorizada com esta chave (%s): rode \"folio nfe consultar --xml %s\"\n", r.CStat, signedName)
+		return errors.New("nota já autorizada com esta chave")
+	case dfe.OutcomeUnavailable:
+		fmt.Fprintf(out, "SEFAZ indisponível (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(signedName))
+		return errors.New("SEFAZ indisponível")
+	case dfe.OutcomePending:
+		fmt.Fprintln(out, noAnswer(signedName))
+		return errors.New("lote ainda em processamento")
+	}
+	fmt.Fprintf(out, "rejeitada (%s): %s\n", r.CStat, r.Motivo)
+	return errors.New("nota rejeitada")
+}
+
+// consultar asks SEFAZ about a signed note kept by montar or emitir and, if
+// it is authorized, writes its -proc.xml beside it.
+func consultar(ctx context.Context, args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("nfe consultar", flag.ContinueOnError)
+	flags.SetOutput(out)
+	pfxPath := flags.String("pfx", "", "arquivo .pfx do certificado A1 (obrigatório)")
+	amb := flags.Int("amb", 2, "ambiente: 1 produção, 2 homologação")
+	xmlPath := flags.String("xml", "", "XML assinado, out/<chave>-assinada.xml (obrigatório)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil // Parse already printed the options
+		}
+		return fmt.Errorf("nfe consultar: %w", err)
+	}
+	if *pfxPath == "" || *xmlPath == "" {
+		flags.Usage()
+		return errors.New("--pfx e --xml são obrigatórios")
+	}
+
+	signed, err := os.ReadFile(*xmlPath)
+	if err != nil {
+		return fmt.Errorf("lendo %s: %w", filepath.Base(*xmlPath), err)
+	}
+	key, err := dfe.NoteKey(signed)
+	if err != nil {
+		return err
+	}
+	cert, err := loadCert(*pfxPath)
+	if err != nil {
+		return err
+	}
+	client, err := sefazClient(cert, *amb)
+	if err != nil {
+		return err
+	}
+	r, err := client.ConsultaProtocolo(ctx, signed, key)
+	if err != nil {
+		return fmt.Errorf("nfe consultar: %w", err)
+	}
+	return report(r, key, *xmlPath, out)
+}
+
+// writeXML writes data to name, in dir, which is created if needed. Both are
+// private to the user: a signed note carries the client's data.
+func writeXML(dir, name string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("criando %s: %w", dir, err)
+	}
+	if err := os.WriteFile(name, data, 0o600); err != nil {
+		return fmt.Errorf("gravando %s: %w", name, err)
+	}
 	return nil
 }
 

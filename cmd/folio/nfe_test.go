@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -169,5 +171,323 @@ func TestNfeMontarExpiredCertificate(t *testing.T) {
 	}
 	if files, _ := filepath.Glob(filepath.Join(outDir, "*")); len(files) != 0 { // a missing folder just means nothing was written
 		t.Errorf("files written: %v", files)
+	}
+}
+
+var keyInBody = regexp.MustCompile(`Id="NFe([0-9]{44})"`)
+
+// fakeAuthorizer points the nfe mode at a fake SEFAZ whose handler gets the
+// access key of the note in the request (empty when the call has none), and
+// makes the wait between lot lookups instant. It returns how many waits ran.
+func fakeAuthorizer(t *testing.T, h func(action, key string) []byte) *int {
+	t.Helper()
+
+	srv := dfetest.NewServer(t, func(action string, body []byte) (int, []byte) {
+		var key string
+		if m := keyInBody.FindSubmatch(body); m != nil {
+			key = string(m[1])
+		} else if i := bytes.Index(body, []byte("<chNFe>")); i >= 0 {
+			key = string(body[i+7 : i+7+44])
+		}
+		resp := h(action, key)
+		if resp == nil {
+			return 500, dfetest.Fault("Server", "falha")
+		}
+		return 200, resp
+	})
+
+	oldFor, oldRoots, oldWait := authorizerFor, sefazRootsFn, waitFn
+	t.Cleanup(func() { authorizerFor, sefazRootsFn, waitFn = oldFor, oldRoots, oldWait })
+	authorizerFor = func(uf int, env dfe.Env) (dfe.Authorizer, error) {
+		a, err := dfe.AuthorizerFor(uf, env)
+		if err != nil {
+			return dfe.Authorizer{}, err
+		}
+		a.Autorizacao, a.RetAutorizacao, a.ConsultaProtocolo = srv.URL, srv.URL, srv.URL
+		return a, nil
+	}
+	sefazRootsFn = func() (*x509.CertPool, error) { return srv.Roots, nil }
+	waits := new(int)
+	waitFn = func(context.Context, time.Duration) error { *waits++; return nil }
+	return waits
+}
+
+const (
+	actAutorizacao    = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"
+	actRetAutorizacao = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRetAutorizacao4/nfeRetAutorizacaoLote"
+	actConsulta       = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4/nfeConsultaNF"
+)
+
+// emitirArgs is nfeArgs for the emitir subcommand.
+func emitirArgs(t *testing.T, notePath string) ([]string, string) {
+	t.Helper()
+	args, outDir := nfeArgs(t, notePath)
+	args[0] = "emitir"
+	return args, outDir
+}
+
+func TestNfeEmitirAuthorized(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", "141260000000001"))
+	})
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err != nil {
+		t.Fatalf("nfe emitir: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "autorizada, protocolo 141260000000001") {
+		t.Errorf("out = %q", out.String())
+	}
+	for _, pat := range []string{"*-assinada.xml", "*-proc.xml"} {
+		files, err := filepath.Glob(filepath.Join(outDir, pat))
+		if err != nil || len(files) != 1 {
+			t.Fatalf("%s: files = %v, err = %v", pat, files, err)
+		}
+		if st, err := os.Stat(files[0]); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode = %v, err = %v", pat, st, err)
+		}
+	}
+}
+
+func TestNfeEmitirRejected(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "778", "NCM inexistente", "000000000000000"))
+	})
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), "rejeitada (778): NCM inexistente") {
+		t.Errorf("out = %q", out.String())
+	}
+	if files, _ := filepath.Glob(filepath.Join(outDir, "*-proc.xml")); len(files) != 0 { // no folder or no file both mean none
+		t.Errorf("proc written: %v", files)
+	}
+	if files, _ := filepath.Glob(filepath.Join(outDir, "*-assinada.xml")); len(files) != 1 {
+		t.Errorf("signed not kept: %v", files)
+	}
+}
+
+func TestNfeEmitirDenied(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "301", "Uso Denegado", "141260000000002"))
+	})
+	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), "denegada (301): Uso Denegado") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestNfeEmitirNumberUsed(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "539", "Duplicidade de NF-e com diferenca na Chave de Acesso", "000000000000000"))
+	})
+	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), "número já usado com outra chave: escolha outro --numero") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestNfeEmitirTimeoutSuggestsConsultar(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(string, string) []byte { return nil })
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), `sem resposta da SEFAZ: rode "folio nfe consultar --xml `) {
+		t.Errorf("out = %q", out.String())
+	}
+	if files, _ := filepath.Glob(filepath.Join(outDir, "*-assinada.xml")); len(files) != 1 {
+		t.Errorf("signed not written before sending: %v", files)
+	}
+}
+
+func TestNfeEmitirPendingThenAuthorized(t *testing.T) {
+	setRespTec(t)
+	calls := 0
+	var sent string // the lot lookup carries only the receipt, so keep the key sent
+	waits := fakeAuthorizer(t, func(action, key string) []byte {
+		switch action {
+		case actAutorizacao:
+			sent = key
+			return dfetest.AutorizacaoResponse("103", "Lote recebido com sucesso", "411000000000001", "")
+		case actRetAutorizacao:
+			calls++
+			if calls < 3 {
+				return dfetest.RetAutorizacaoResponse("105", "Lote em processamento", "411000000000001", "")
+			}
+			return dfetest.RetAutorizacaoResponse("104", "Lote processado", "411000000000001", dfetest.ProtNFe(sent, "100", "Autorizado o uso da NF-e", "141260000000003"))
+		}
+		return nil
+	})
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err != nil {
+		t.Fatalf("nfe emitir: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "autorizada, protocolo 141260000000003") || calls != 3 || *waits != 3 {
+		t.Errorf("out = %q, calls = %d, waits = %d", out.String(), calls, *waits)
+	}
+	if files, _ := filepath.Glob(filepath.Join(outDir, "*-proc.xml")); len(files) != 1 {
+		t.Errorf("proc files = %v", files)
+	}
+}
+
+func TestNfeEmitirPendingForever(t *testing.T) {
+	setRespTec(t)
+	calls := 0
+	fakeAuthorizer(t, func(action, key string) []byte {
+		if action == actAutorizacao {
+			return dfetest.AutorizacaoResponse("103", "Lote recebido com sucesso", "411000000000001", "")
+		}
+		calls++
+		return dfetest.RetAutorizacaoResponse("105", "Lote em processamento", "411000000000001", "")
+	})
+	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if calls != 5 || !strings.Contains(out.String(), "folio nfe consultar") {
+		t.Errorf("calls = %d, out = %q", calls, out.String())
+	}
+}
+
+func TestNfeEmitirReciboLost(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		if action == actAutorizacao {
+			return dfetest.AutorizacaoResponse("103", "Lote recebido com sucesso", "411000000000001", "")
+		}
+		return dfetest.RetAutorizacaoResponse("106", "Lote nao localizado", "411000000000001", "")
+	})
+	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), "folio nfe consultar") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestNfeEmitirDuplicate(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "204", "Duplicidade de NF-e", "000000000000000"))
+	})
+	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), "nota já autorizada com esta chave (204)") || !strings.Contains(out.String(), "folio nfe consultar") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+// signedFile runs emitir against a timeout and returns the pfx path and the
+// signed XML it left behind.
+func signedFile(t *testing.T) (pfx, signed string) {
+	t.Helper()
+	setRespTec(t)
+	fakeAuthorizer(t, func(string, string) []byte { return nil })
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
+	if err := nfe(context.Background(), args, &bytes.Buffer{}); err == nil {
+		t.Fatal("expected a timeout")
+	}
+	files, err := filepath.Glob(filepath.Join(outDir, "*-assinada.xml"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files = %v, err = %v", files, err)
+	}
+	return args[2], files[0]
+}
+
+func TestNfeConsultarWritesProc(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("100", "Autorizado o uso da NF-e", key, dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", "141260000000004"), "")
+	})
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--amb", "2", "--xml", signed}, &out); err != nil {
+		t.Fatalf("nfe consultar: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "autorizada, protocolo 141260000000004") {
+		t.Errorf("out = %q", out.String())
+	}
+	proc := strings.TrimSuffix(signed, "-assinada.xml") + "-proc.xml"
+	data, err := os.ReadFile(proc)
+	if err != nil || !bytes.Contains(data, []byte("<nfeProc")) {
+		t.Errorf("proc = %.40q, err = %v", data, err)
+	}
+	if st, err := os.Stat(proc); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, err = %v", st, err)
+	}
+}
+
+func TestNfeConsultarNotFound(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("217", "NF-e nao consta na base de dados da SEFAZ", key, "", "")
+	})
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out); err != nil {
+		t.Fatalf("217 is information, not an error: %v", err)
+	}
+	if !strings.Contains(out.String(), "a SEFAZ não conhece esta nota (217): pode emitir de novo com o mesmo número") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestNfeConsultarRejected(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("100", "x", key, dfetest.ProtNFe(key, "778", "NCM inexistente", "0"), "")
+	})
+
+	var out bytes.Buffer
+	err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out)
+	if err == nil || !strings.Contains(out.String(), "rejeitada (778): NCM inexistente") {
+		t.Errorf("err = %v, out = %q", err, out.String())
+	}
+}
+
+func TestExampleNCMInvalid(t *testing.T) {
+	var n dfe.NoteInput
+	if err := readJSON("../../docs/exemplos/nota-ncm-invalido.json", &n); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range n.Items {
+		found = found || it.NCM == "99999999"
+	}
+	if !found {
+		t.Error("no item with NCM 99999999")
 	}
 }

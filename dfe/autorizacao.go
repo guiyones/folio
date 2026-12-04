@@ -214,3 +214,9 @@ func noteOf(signed []byte) ([]byte, string, error) {
 	}
 	return nfe, key, nil
 }
+
+// NoteKey returns the access key in the infNFe Id of the signed note.
+func NoteKey(signed []byte) (string, error) {
+	_, key, err := noteOf(signed)
+	return key, err
+}
