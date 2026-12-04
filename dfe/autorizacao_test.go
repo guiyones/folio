@@ -299,3 +299,27 @@ func TestAutorizarBadDhRecbto(t *testing.T) {
 	}
 	checkProc(t, r.ProcXML, signed, prot)
 }
+
+func TestNoteEnv(t *testing.T) {
+	for _, env := range []dfe.Env{dfe.Production, dfe.Homologation} {
+		_, signed, _ := buildSigned(t, exampleIssue(t, env))
+		got, err := dfe.NoteEnv(signed)
+		if err != nil || got != env {
+			t.Errorf("NoteEnv = %d, %v, want %d", got, err, env)
+		}
+	}
+
+	_, signed := signedNote(t)
+	tests := []struct{ name, tpAmb string }{
+		{"missing", ""},
+		{"other", "<tpAmb>3</tpAmb>"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bad := strings.Replace(string(signed), "<tpAmb>2</tpAmb>", tt.tpAmb, 1)
+			if _, err := dfe.NoteEnv([]byte(bad)); err == nil || !strings.Contains(err.Error(), "tpAmb") {
+				t.Errorf("err = %v, want one about tpAmb", err)
+			}
+		})
+	}
+}

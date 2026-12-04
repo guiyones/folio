@@ -28,7 +28,7 @@ var waitFn = func(ctx context.Context, d time.Duration) error {
 
 const (
 	nfeUsage = "uso: folio nfe <montar|emitir> --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]\n" +
-		"     folio nfe consultar --pfx arquivo.pfx --xml out/<chave>-assinada.xml [--amb 2]\n" +
+		"     folio nfe consultar --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
 		"montar assina a nota sem enviar; emitir assina e autoriza na SEFAZ; consultar pergunta à SEFAZ pela nota já assinada"
 
 	// pendingTries is how many times emitir asks for the lot result.
@@ -141,7 +141,7 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	return send(ctx, client, signed, built.Key, name, out)
+	return send(ctx, client, signed, built.Key, *pfxPath, name, out)
 }
 
 // sefazClient is the client for the authorizer of the IBGE code uf in the
@@ -174,8 +174,9 @@ func keyClient(cert *dfe.Certificate, amb int, key string) (*dfe.Client, error) 
 }
 
 // send authorizes the signed note and, while the lot is pending, asks for
-// its result up to pendingTries times.
-func send(ctx context.Context, client *dfe.Client, signed []byte, key, signedName string, out io.Writer) error {
+// its result up to pendingTries times. pfxPath and signedName go in the
+// commands the messages suggest.
+func send(ctx context.Context, client *dfe.Client, signed []byte, key, pfxPath, signedName string, out io.Writer) error {
 	r, err := client.Autorizar(ctx, signed)
 	for i := 0; err == nil && r.Outcome == dfe.OutcomePending && i < pendingTries; i++ {
 		if err = waitFn(ctx, pendingWait); err != nil {
@@ -184,21 +185,28 @@ func send(ctx context.Context, client *dfe.Client, signed []byte, key, signedNam
 		r, err = client.RetAutorizacao(ctx, signed, r.Recibo)
 	}
 	if err != nil {
-		fmt.Fprintln(out, noAnswer(signedName))
+		fmt.Fprintln(out, noAnswer(pfxPath, signedName))
 		return fmt.Errorf("nota não autorizada: %w", err)
 	}
-	return report(r, key, signedName, false, out)
+	return report(r, key, pfxPath, signedName, false, out)
 }
 
-// noAnswer is the line for a send whose result is not known.
-func noAnswer(signedName string) string {
-	return fmt.Sprintf("sem resposta da SEFAZ: rode \"folio nfe consultar --xml %s\" antes de tentar de novo", signedName)
+// consultarCmd is the full command that asks SEFAZ about the note in
+// signedName, ready to copy.
+func consultarCmd(pfxPath, signedName string) string {
+	return fmt.Sprintf("folio nfe consultar --pfx %s --xml %s", pfxPath, signedName)
+}
+
+// noAnswer is the message for a send whose result is not known.
+func noAnswer(pfxPath, signedName string) string {
+	return "sem resposta da SEFAZ; antes de tentar de novo, consulte:\n  " + consultarCmd(pfxPath, signedName)
 }
 
 // report prints what the answer means and writes the -proc.xml of an
 // authorized note next to signedName. Everything but an authorized note, and
-// the 217 of a lookup (information, not a failure), is an error.
-func report(r dfe.AuthResult, key, signedName string, lookup bool, out io.Writer) error {
+// the 217 of a lookup (information, not a failure), is an error. pfxPath and
+// signedName go in the commands the messages suggest.
+func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out io.Writer) error {
 	switch r.Outcome {
 	case dfe.OutcomeAuthorized:
 		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
@@ -210,7 +218,7 @@ func report(r dfe.AuthResult, key, signedName string, lookup bool, out io.Writer
 	case dfe.OutcomeNotFound:
 		if !lookup {
 			// Only a lookup can answer 217; from a send it is unexpected.
-			fmt.Fprintf(out, "resposta inesperada da SEFAZ (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(signedName))
+			fmt.Fprintf(out, "resposta inesperada da SEFAZ (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(pfxPath, signedName))
 			return errors.New("resposta inesperada da SEFAZ")
 		}
 		fmt.Fprintf(out, "a SEFAZ não conhece esta nota (%s): pode emitir de novo com o mesmo número\n", r.CStat)
@@ -222,13 +230,13 @@ func report(r dfe.AuthResult, key, signedName string, lookup bool, out io.Writer
 		fmt.Fprintln(out, "número já usado com outra chave: escolha outro --numero")
 		return errors.New("número já usado")
 	case dfe.OutcomeDuplicate:
-		fmt.Fprintf(out, "nota já autorizada com esta chave (%s): rode \"folio nfe consultar --xml %s\"\n", r.CStat, signedName)
+		fmt.Fprintf(out, "nota já autorizada com esta chave (%s); para buscar o protocolo, consulte:\n  %s\n", r.CStat, consultarCmd(pfxPath, signedName))
 		return errors.New("nota já autorizada com esta chave")
 	case dfe.OutcomeUnavailable:
-		fmt.Fprintf(out, "SEFAZ indisponível (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(signedName))
+		fmt.Fprintf(out, "SEFAZ indisponível (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(pfxPath, signedName))
 		return errors.New("SEFAZ indisponível")
 	case dfe.OutcomePending:
-		fmt.Fprintln(out, noAnswer(signedName))
+		fmt.Fprintln(out, noAnswer(pfxPath, signedName))
 		return errors.New("lote ainda em processamento")
 	}
 	fmt.Fprintf(out, "rejeitada (%s): %s\n", r.CStat, r.Motivo)
@@ -236,12 +244,12 @@ func report(r dfe.AuthResult, key, signedName string, lookup bool, out io.Writer
 }
 
 // consultar asks SEFAZ about a signed note kept by montar or emitir and, if
-// it is authorized, writes its -proc.xml beside it.
+// it is authorized, writes its -proc.xml beside it. The environment is the
+// note's tpAmb.
 func consultar(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("nfe consultar", flag.ContinueOnError)
 	flags.SetOutput(out)
 	pfxPath := flags.String("pfx", "", "arquivo .pfx do certificado A1 (obrigatório)")
-	amb := flags.Int("amb", 2, "ambiente: 1 produção, 2 homologação")
 	xmlPath := flags.String("xml", "", "XML assinado, out/<chave>-assinada.xml (obrigatório)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -262,11 +270,15 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	env, err := dfe.NoteEnv(signed)
+	if err != nil {
+		return err
+	}
 	cert, err := loadCert(*pfxPath)
 	if err != nil {
 		return err
 	}
-	client, err := keyClient(cert, *amb, key)
+	client, err := keyClient(cert, int(env), key)
 	if err != nil {
 		return err
 	}
@@ -274,7 +286,7 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("nfe consultar: %w", err)
 	}
-	return report(r, key, *xmlPath, true, out)
+	return report(r, key, *pfxPath, *xmlPath, true, out)
 }
 
 // writeXML writes data to name, creating its folder if needed. Both are

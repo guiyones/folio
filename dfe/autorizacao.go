@@ -220,3 +220,29 @@ func NoteKey(signed []byte) (string, error) {
 	_, key, err := noteOf(signed)
 	return key, err
 }
+
+// NoteEnv returns the environment in the tpAmb of the signed note, the one
+// it was built for and must be sent to.
+func NoteEnv(signed []byte) (Env, error) {
+	nfe, _, err := noteOf(signed)
+	if err != nil {
+		return 0, err
+	}
+	var ide struct {
+		TpAmb string `xml:"tpAmb"`
+	}
+	found, err := decodeFirst(nfe, "ide", &ide)
+	if err != nil {
+		return 0, fmt.Errorf("nota assinada: lendo ide: %w", err)
+	}
+	switch tpAmb := strings.TrimSpace(ide.TpAmb); {
+	case !found || tpAmb == "":
+		return 0, errors.New("nota assinada: ide sem tpAmb")
+	case tpAmb == "1":
+		return Production, nil
+	case tpAmb == "2":
+		return Homologation, nil
+	default:
+		return 0, fmt.Errorf("nota assinada: tpAmb %q não é 1 nem 2", tpAmb)
+	}
+}

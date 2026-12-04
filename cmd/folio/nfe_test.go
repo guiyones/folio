@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -318,11 +319,12 @@ func TestNfeEmitirTimeoutSuggestsConsultar(t *testing.T) {
 	if err := nfe(context.Background(), args, &out); err == nil {
 		t.Fatal("expected an error")
 	}
-	if !strings.Contains(out.String(), `sem resposta da SEFAZ: rode "folio nfe consultar --xml `) {
-		t.Errorf("out = %q", out.String())
+	signed, err := filepath.Glob(filepath.Join(outDir, "*-assinada.xml"))
+	if err != nil || len(signed) != 1 {
+		t.Fatalf("signed not written before sending: %v, err = %v", signed, err)
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*-assinada.xml")); len(files) != 1 {
-		t.Errorf("signed not written before sending: %v", files)
+	if want := "folio nfe consultar --pfx " + args[2] + " --xml " + signed[0]; !strings.Contains(out.String(), want) {
+		t.Errorf("out = %q", out.String())
 	}
 }
 
@@ -409,7 +411,7 @@ func TestNfeEmitirDuplicate(t *testing.T) {
 	if err := nfe(context.Background(), args, &out); err == nil {
 		t.Fatal("expected an error")
 	}
-	if !strings.Contains(out.String(), "nota já autorizada com esta chave (204)") || !strings.Contains(out.String(), "folio nfe consultar") {
+	if !strings.Contains(out.String(), "nota já autorizada com esta chave (204)") || !strings.Contains(out.String(), "folio nfe consultar --pfx "+args[2]+" --xml ") {
 		t.Errorf("out = %q", out.String())
 	}
 }
@@ -418,9 +420,16 @@ func TestNfeEmitirDuplicate(t *testing.T) {
 // signed XML it left behind.
 func signedFile(t *testing.T) (pfx, signed string) {
 	t.Helper()
+	return signedFileEnv(t, "2")
+}
+
+// signedFileEnv is signedFile for a note built with --amb amb.
+func signedFileEnv(t *testing.T, amb string) (pfx, signed string) {
+	t.Helper()
 	setRespTec(t)
 	fakeAuthorizer(t, func(string, string) []byte { return nil })
 	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
+	args[slices.Index(args, "--amb")+1] = amb
 	if err := nfe(context.Background(), args, &bytes.Buffer{}); err == nil {
 		t.Fatal("expected a timeout")
 	}
@@ -438,7 +447,7 @@ func TestNfeConsultarWritesProc(t *testing.T) {
 	})
 
 	var out bytes.Buffer
-	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--amb", "2", "--xml", signed}, &out); err != nil {
+	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out); err != nil {
 		t.Fatalf("nfe consultar: %v\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "autorizada, protocolo 141260000000004") {
@@ -514,7 +523,7 @@ func TestNfeEmitirUnavailable(t *testing.T) {
 
 func TestNfeEmitirNotFoundIsAnError(t *testing.T) {
 	var out bytes.Buffer
-	err := report(dfe.AuthResult{Outcome: dfe.OutcomeNotFound, CStat: "217", Motivo: "nao consta"}, "k", "x-assinada.xml", false, &out)
+	err := report(dfe.AuthResult{Outcome: dfe.OutcomeNotFound, CStat: "217", Motivo: "nao consta"}, "k", "cert.pfx", "x-assinada.xml", false, &out)
 	if err == nil || !strings.Contains(out.String(), "folio nfe consultar") {
 		t.Errorf("err = %v, out = %q", err, out.String())
 	}
@@ -580,5 +589,34 @@ func TestNfeConsultarUFWithoutAuthorizer(t *testing.T) {
 	err = nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &bytes.Buffer{})
 	if !errors.Is(err, dfe.ErrUFNotSupported) || requests != 0 {
 		t.Errorf("err = %v, requests = %d", err, requests)
+	}
+}
+
+func TestNfeConsultarEnvFromNote(t *testing.T) {
+	pfx, signed := signedFileEnv(t, "1")
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("217", "NF-e nao consta na base de dados da SEFAZ", key, "", "")
+	})
+	var envs []dfe.Env
+	fake := authorizerFor
+	authorizerFor = func(uf int, env dfe.Env) (dfe.Authorizer, error) {
+		envs = append(envs, env)
+		return fake(uf, env)
+	}
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out); err != nil {
+		t.Fatalf("nfe consultar: %v\n%s", err, out.String())
+	}
+	if !slices.Equal(envs, []dfe.Env{dfe.Production}) {
+		t.Errorf("authorizers asked for %v, want [1]", envs)
+	}
+}
+
+func TestNfeConsultarHasNoAmb(t *testing.T) {
+	pfx, signed := signedFile(t)
+	err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--amb", "2", "--xml", signed}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "-amb") {
+		t.Errorf("err = %v, want unknown flag -amb", err)
 	}
 }
