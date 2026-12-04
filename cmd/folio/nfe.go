@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/guiyones/folio/dfe"
@@ -35,8 +36,6 @@ const (
 	pendingTries = 5
 	// pendingWait is the wait before each ask. SEFAZ's tMed is not read.
 	pendingWait = time.Second
-	// ufPR is the IBGE code of the authorizer: folio issues for Paraná.
-	ufPR = 41
 )
 
 // nfe builds, signs and, for emitir, authorizes a note, or asks SEFAZ about
@@ -139,18 +138,23 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 		return nil
 	}
 
-	client, err := sefazClient(cert, *amb)
+	client, err := sefazClient(cert, *amb, built.Key)
 	if err != nil {
 		return err
 	}
 	return send(ctx, client, signed, built.Key, name, out)
 }
 
-// sefazClient is the client for the authorizer of Paraná.
-func sefazClient(cert *dfe.Certificate, amb int) (*dfe.Client, error) {
-	a, err := authorizerFor(ufPR, dfe.Env(amb))
+// sefazClient is the client for the authorizer of the UF in the first two
+// digits of key (the cUF, the emitter's UF).
+func sefazClient(cert *dfe.Certificate, amb int, key string) (*dfe.Client, error) {
+	uf, err := strconv.Atoi(key[:2])
 	if err != nil {
-		return nil, fmt.Errorf("autorizador: uf[%d]: %w", ufPR, err)
+		return nil, fmt.Errorf("UF da chave %q: %w", key, err)
+	}
+	a, err := authorizerFor(uf, dfe.Env(amb))
+	if err != nil {
+		return nil, fmt.Errorf("autorizador: uf[%d]: %w", uf, err)
 	}
 	roots, err := sefazRootsFn()
 	if err != nil {
@@ -177,7 +181,7 @@ func send(ctx context.Context, client *dfe.Client, signed []byte, key, signedNam
 		fmt.Fprintln(out, noAnswer(signedName))
 		return fmt.Errorf("nota não autorizada: %w", err)
 	}
-	return report(r, key, signedName, out)
+	return report(r, key, signedName, false, out)
 }
 
 // noAnswer is the line for a send whose result is not known.
@@ -188,7 +192,7 @@ func noAnswer(signedName string) string {
 // report prints what the answer means and writes the -proc.xml of an
 // authorized note next to signedName. Everything but an authorized note, and
 // the 217 of a lookup (information, not a failure), is an error.
-func report(r dfe.AuthResult, key, signedName string, out io.Writer) error {
+func report(r dfe.AuthResult, key, signedName string, lookup bool, out io.Writer) error {
 	switch r.Outcome {
 	case dfe.OutcomeAuthorized:
 		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
@@ -198,6 +202,11 @@ func report(r dfe.AuthResult, key, signedName string, out io.Writer) error {
 		fmt.Fprintf(out, "autorizada, protocolo %s\n%s\n", r.Protocol, proc)
 		return nil
 	case dfe.OutcomeNotFound:
+		if !lookup {
+			// Only a lookup can answer 217; from a send it is unexpected.
+			fmt.Fprintf(out, "resposta inesperada da SEFAZ (%s): %s\n%s\n", r.CStat, r.Motivo, noAnswer(signedName))
+			return errors.New("resposta inesperada da SEFAZ")
+		}
 		fmt.Fprintf(out, "a SEFAZ não conhece esta nota (%s): pode emitir de novo com o mesmo número\n", r.CStat)
 		return nil
 	case dfe.OutcomeDenied:
@@ -251,7 +260,7 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	client, err := sefazClient(cert, *amb)
+	client, err := sefazClient(cert, *amb, key)
 	if err != nil {
 		return err
 	}
@@ -259,7 +268,7 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("nfe consultar: %w", err)
 	}
-	return report(r, key, *xmlPath, out)
+	return report(r, key, *xmlPath, true, out)
 }
 
 // writeXML writes data to name, in dir, which is created if needed. Both are

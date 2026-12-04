@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -278,7 +279,7 @@ func TestNfeEmitirDenied(t *testing.T) {
 	fakeAuthorizer(t, func(action, key string) []byte {
 		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "301", "Uso Denegado", "141260000000002"))
 	})
-	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
 
 	var out bytes.Buffer
 	if err := nfe(context.Background(), args, &out); err == nil {
@@ -286,6 +287,9 @@ func TestNfeEmitirDenied(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "denegada (301): Uso Denegado") {
 		t.Errorf("out = %q", out.String())
+	}
+	if files, _ := filepath.Glob(filepath.Join(outDir, "*-proc.xml")); len(files) != 0 { // no folder or no file both mean none
+		t.Errorf("proc written: %v", files)
 	}
 }
 
@@ -489,5 +493,92 @@ func TestExampleNCMInvalid(t *testing.T) {
 	}
 	if !found {
 		t.Error("no item with NCM 99999999")
+	}
+}
+
+func TestNfeEmitirUnavailable(t *testing.T) {
+	setRespTec(t)
+	fakeAuthorizer(t, func(string, string) []byte {
+		return dfetest.AutorizacaoResponse("108", "Servico Paralisado Momentaneamente", "", "")
+	})
+	args, _ := emitirArgs(t, "../../docs/exemplos/nota.json")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), args, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(out.String(), "SEFAZ indisponível (108): Servico Paralisado Momentaneamente") || !strings.Contains(out.String(), "folio nfe consultar") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
+func TestNfeEmitirNotFoundIsAnError(t *testing.T) {
+	var out bytes.Buffer
+	err := report(dfe.AuthResult{Outcome: dfe.OutcomeNotFound, CStat: "217", Motivo: "nao consta"}, "k", "x-assinada.xml", false, &out)
+	if err == nil || !strings.Contains(out.String(), "folio nfe consultar") {
+		t.Errorf("err = %v, out = %q", err, out.String())
+	}
+}
+
+func TestNfeEmitirUFWithoutAuthorizer(t *testing.T) {
+	setRespTec(t)
+	requests := 0
+	fakeAuthorizer(t, func(string, string) []byte { requests++; return nil })
+	var note dfe.NoteInput
+	if err := readJSON("../../docs/exemplos/nota.json", &note); err != nil {
+		t.Fatal(err)
+	}
+	note.Recipient.Address.UF, note.Recipient.Address.CityCode = "SP", 3550308
+	nd, err := json.Marshal(note)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notePath := filepath.Join(t.TempDir(), "nota.json")
+	if err := os.WriteFile(notePath, nd, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := emitirArgs(t, notePath)
+
+	var em dfe.Emitter
+	if err := readJSON("../../docs/exemplos/emitente.json", &em); err != nil {
+		t.Fatal(err)
+	}
+	em.Address.UF, em.Address.CityCode = "SP", 3550308
+	data, err := json.Marshal(em)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emitPath := filepath.Join(t.TempDir(), "emitente.json")
+	if err := os.WriteFile(emitPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, a := range args {
+		if a == "--emitente" {
+			args[i+1] = emitPath
+		}
+	}
+
+	err = nfe(context.Background(), args, &bytes.Buffer{})
+	if !errors.Is(err, dfe.ErrUFNotSupported) || requests != 0 {
+		t.Errorf("err = %v, requests = %d", err, requests)
+	}
+}
+
+func TestNfeConsultarUFWithoutAuthorizer(t *testing.T) {
+	pfx, signed := signedFile(t)
+	requests := 0
+	fakeAuthorizer(t, func(string, string) []byte { requests++; return nil })
+	data, err := os.ReadFile(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte(`Id="NFe41`), []byte(`Id="NFe35`), 1)
+	if err := os.WriteFile(signed, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	err = nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &bytes.Buffer{})
+	if !errors.Is(err, dfe.ErrUFNotSupported) || requests != 0 {
+		t.Errorf("err = %v, requests = %d", err, requests)
 	}
 }
