@@ -19,17 +19,24 @@ var now = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
 func newAccount(t *testing.T, db *sqlx.DB) account.Account {
 	t.Helper()
+	a, _ := newClientAccount(t, db, "11222333000181")
+	return a
+}
+
+// newClientAccount creates an API client and an account of it with cnpj.
+func newClientAccount(t *testing.T, db *sqlx.DB, cnpj string) (account.Account, uuid.UUID) {
+	t.Helper()
 	client := uuid.NewV7()
 	if _, err := db.Exec(`INSERT INTO clients (id, name, created_at) VALUES ($1, $2, $3)`, client.String(), "cadim", now); err != nil {
 		t.Fatalf("inserting client: %v", err)
 	}
 	a, err := account.NewStore(db).Create(context.Background(), account.NewAccount{
-		Name: "Franquia", CNPJ: "11222333000181", UF: 41, Env: dfe.Homologation, ClientID: client,
+		Name: "Franquia", CNPJ: cnpj, UF: 41, Env: dfe.Homologation, ClientID: client,
 	}, now)
 	if err != nil {
 		t.Fatalf("creating account: %v", err)
 	}
-	return a
+	return a, client
 }
 
 func emitter() dfe.Emitter {

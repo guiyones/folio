@@ -128,3 +128,18 @@ func TestKeyUF(t *testing.T) {
 		}
 	}
 }
+
+// TestAccessKeyMonthInBrazil: the AAMM of the key is the month of dhEmi,
+// which is written in Brasília time, so 01:00 UTC of December 1st is still
+// November.
+func TestAccessKeyMonthInBrazil(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	key, err := dfe.AccessKey(dfe.KeyParts{UF: 41, At: at, CNPJ: "11222333000181", Serie: 1, Numero: 7, CNF: 123})
+	if err != nil {
+		t.Fatalf("key: %v", err)
+	}
+	if got := key[2:6]; got != "2611" {
+		t.Errorf("AAMM = %s, want 2611", got)
+	}
+}

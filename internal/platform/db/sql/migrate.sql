@@ -116,7 +116,7 @@ CREATE TABLE note_events (
 );
 
 -- Version: 1.03
--- Description: Create emitters and let an account opt out of the scan
+-- Description: Create emitters and issued notes, and let an account opt out of the scan
 ALTER TABLE accounts ADD COLUMN scan_enabled BOOLEAN NOT NULL DEFAULT true;
 
 CREATE TABLE emitters (
@@ -129,3 +129,44 @@ CREATE TABLE emitters (
 
 	PRIMARY KEY (account_id)
 );
+
+CREATE SEQUENCE emit_seq;
+
+CREATE TABLE emit_nfes (
+	id           UUID        NOT NULL,
+	account_id   UUID        NOT NULL REFERENCES accounts (id),
+	idem_key     TEXT        NOT NULL,
+	body_hash    BYTEA       NOT NULL,
+	reference    TEXT        NOT NULL DEFAULT '',
+	request      JSONB       NOT NULL,
+	status       TEXT        NOT NULL CHECK (status IN ('na_fila', 'enviando', 'verificando', 'autorizada', 'rejeitada', 'denegada', 'cancelando', 'cancelada')),
+	serie        INT,
+	numero       BIGINT,
+	cnf          INT,
+	key          CHAR(44),
+	issued_at    TIMESTAMPTZ,
+	signed_xml   BYTEA,
+	proc_xml     BYTEA,
+	recibo       TEXT        NOT NULL DEFAULT '',
+	protocol     TEXT        NOT NULL DEFAULT '',
+	last_cstat   TEXT        NOT NULL DEFAULT '',
+	last_message TEXT        NOT NULL DEFAULT '',
+	total_cents  BIGINT      NOT NULL,
+	attempts     INT         NOT NULL DEFAULT 0,
+	next_try_at  TIMESTAMPTZ NOT NULL,
+	stuck        BOOLEAN     NOT NULL DEFAULT false,
+	seq          BIGINT      NOT NULL,
+	created_at   TIMESTAMPTZ NOT NULL,
+	updated_at   TIMESTAMPTZ NOT NULL,
+
+	PRIMARY KEY (id),
+	CONSTRAINT emit_nfes_idem_key UNIQUE (account_id, idem_key),
+	CONSTRAINT emit_nfes_key_key UNIQUE (key)
+);
+
+-- A rejected note keeps its number and key as history; only the notes that
+-- used the number at SEFAZ hold it, so the next note may reuse it.
+CREATE UNIQUE INDEX emit_nfes_number_used ON emit_nfes (account_id, serie, numero)
+	WHERE status IN ('autorizada', 'denegada', 'cancelando', 'cancelada');
+
+CREATE INDEX emit_nfes_account_seq ON emit_nfes (account_id, seq);

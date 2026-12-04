@@ -70,12 +70,34 @@ func (s *Store) PutEmitter(ctx context.Context, a account.Account, d dfe.Emitter
 // Emitter returns the emitter of the account, or ErrNoEmitter.
 func (s *Store) Emitter(ctx context.Context, accountID uuid.UUID) (Emitter, error) {
 	const q = `
-	SELECT data, serie, next_number, blocked_reason, updated_at
+	SELECT account_id, data, serie, next_number, blocked_reason, updated_at
 	FROM emitters WHERE account_id = $1`
 
 	var row dbEmitter
 	if err := s.db.GetContext(ctx, &row, q, accountID.String()); err != nil {
 		return Emitter{}, fmt.Errorf("querying emitter: %w", mapErr(err))
+	}
+
+	e, err := row.toEmitter()
+	if err != nil {
+		return Emitter{}, fmt.Errorf("querying emitter: %w", err)
+	}
+	return e, nil
+}
+
+type dbEmitter struct {
+	AccountID     string    `db:"account_id"`
+	Data          []byte    `db:"data"`
+	Serie         int       `db:"serie"`
+	NextNumber    int64     `db:"next_number"`
+	BlockedReason string    `db:"blocked_reason"`
+	UpdatedAt     time.Time `db:"updated_at"`
+}
+
+func (row dbEmitter) toEmitter() (Emitter, error) {
+	accountID, err := uuid.Parse(row.AccountID)
+	if err != nil {
+		return Emitter{}, fmt.Errorf("parsing account id %q: %w", row.AccountID, err)
 	}
 
 	e := Emitter{
@@ -86,17 +108,9 @@ func (s *Store) Emitter(ctx context.Context, accountID uuid.UUID) (Emitter, erro
 		UpdatedAt:     row.UpdatedAt,
 	}
 	if err := json.Unmarshal(row.Data, &e.Data); err != nil {
-		return Emitter{}, fmt.Errorf("querying emitter: decoding data: %w", err)
+		return Emitter{}, fmt.Errorf("decoding emitter data: %w", err)
 	}
 	return e, nil
-}
-
-type dbEmitter struct {
-	Data          []byte    `db:"data"`
-	Serie         int       `db:"serie"`
-	NextNumber    int64     `db:"next_number"`
-	BlockedReason string    `db:"blocked_reason"`
-	UpdatedAt     time.Time `db:"updated_at"`
 }
 
 // mapErr translates database errors into the emit ones.

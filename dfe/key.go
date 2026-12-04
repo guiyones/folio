@@ -21,6 +21,7 @@ type KeyParts struct {
 
 // AccessKey builds the 44-digit access key:
 // cUF(2) AAMM(4) CNPJ(14) mod(2)=55 serie(3) nNF(9) tpEmis(1)=1 cNF(8) cDV(1).
+// AAMM is the month of At in Brasília time, the zone dhEmi is written in.
 func AccessKey(p KeyParts) (string, error) {
 	switch {
 	case p.UF < 11 || p.UF > 99:
@@ -35,7 +36,7 @@ func AccessKey(p KeyParts) (string, error) {
 		return "", fmt.Errorf("cNF %d fora de 8 dígitos", p.CNF)
 	}
 	base := fmt.Sprintf("%02d%s%s55%03d%09d1%08d",
-		p.UF, p.At.Format("0601"), p.CNPJ, p.Serie, p.Numero, p.CNF)
+		p.UF, p.At.In(brazil).Format("0601"), p.CNPJ, p.Serie, p.Numero, p.CNF)
 	return base + string(rune('0'+checkDigit(base))), nil
 }
 

@@ -1,0 +1,570 @@
+package emit
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+	"uuid"
+
+	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/platform/db"
+	"github.com/jmoiron/sqlx"
+)
+
+// MaxPage bounds a page of After.
+const MaxPage = 500
+
+// Status is where an issued note is in its life.
+type Status string
+
+// The situations of an issued note.
+const (
+	StatusQueued     Status = "na_fila"
+	StatusSending    Status = "enviando"
+	StatusChecking   Status = "verificando"
+	StatusAuthorized Status = "autorizada"
+	StatusRejected   Status = "rejeitada"
+	StatusDenied     Status = "denegada"
+	StatusCancelling Status = "cancelando"
+	StatusCancelled  Status = "cancelada"
+)
+
+// NFe is a note an account asked folio to issue. Serie, Numero, CNF, Key
+// and IssuedAt are set when the worker reserves the number; a rejected note
+// keeps them as history.
+type NFe struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	IdemKey     string
+	BodyHash    []byte
+	Reference   string
+	Request     dfe.NoteInput
+	Status      Status
+	Serie       *int
+	Numero      *int64
+	CNF         *int
+	Key         string
+	IssuedAt    *time.Time
+	SignedXML   []byte
+	ProcXML     []byte
+	Recibo      string
+	Protocol    string
+	LastCStat   string
+	LastMessage string
+	TotalCents  int64
+	Attempts    int
+	NextTryAt   time.Time
+	Stuck       bool
+	Seq         int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// Claimed is a note the worker took, with what it needs to build it.
+type Claimed struct {
+	NFe     NFe
+	Emitter Emitter
+	Account account.Account
+}
+
+// Numbering is what a Result does to the numbering of the account.
+// AdvanceNumber moves next_number past the note's number (authorized or
+// denied). ReleaseNumber drops the reservation (série, number, cNF, key,
+// issued_at, signed XML, receipt and attempts) and puts the note back in
+// the queue. Block is ReleaseNumber that also blocks the account's emission
+// with BlockReason.
+type Numbering int
+
+// The effects of a Result on the numbering.
+const (
+	KeepNumber Numbering = iota
+	AdvanceNumber
+	ReleaseNumber
+	Block
+)
+
+// Result is what the worker learned about a note. Status, CStat, Message
+// and NextTryAt always replace the stored ones (Status is ignored when the
+// number is released); empty Protocol, Recibo and XMLs keep the stored ones.
+type Result struct {
+	Status      Status
+	CStat       string
+	Message     string
+	Protocol    string
+	Recibo      string
+	SignedXML   []byte
+	ProcXML     []byte
+	NextTryAt   time.Time
+	Numbering   Numbering
+	BlockReason string
+}
+
+// =============================================================================
+// Every write to emit_nfes locks the account's emitters row first (lockNote
+// or lockAccount), so the writes of one account, and the seq they take,
+// commit in order and a client reading After never skips a change.
+
+// Create queues a note for the account under idemKey. The same key with the
+// same note and reference returns the stored note with created false; with
+// anything different it returns ErrIdemConflict.
+func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, totalCents int64, now time.Time) (NFe, bool, error) {
+	body, err := json.Marshal(n)
+	if err != nil {
+		return NFe{}, false, fmt.Errorf("create: encoding note: %w", err)
+	}
+	sum := sha256.Sum256(append(body, reference...))
+	hash := sum[:]
+
+	const qi = `
+	INSERT INTO emit_nfes
+		(id, account_id, idem_key, body_hash, reference, request, status, total_cents, next_try_at, seq, created_at, updated_at)
+	VALUES
+		($1, $2, $3, $4, $5, CAST($6 AS JSONB), 'na_fila', $7, $8, nextval('emit_seq'), $8, $8)
+	ON CONFLICT (account_id, idem_key) DO NOTHING
+	RETURNING ` + nfeColumns
+
+	const qs = `SELECT ` + nfeColumns + ` FROM emit_nfes WHERE account_id = $1 AND idem_key = $2`
+
+	var (
+		row     dbNFe
+		created bool
+	)
+	err = db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		if err := lockAccount(ctx, tx, accountID); err != nil {
+			return err
+		}
+
+		err := tx.GetContext(ctx, &row, qi, uuid.NewV7().String(), accountID.String(), idemKey, hash, reference,
+			string(body), totalCents, now)
+		switch {
+		case err == nil:
+			created = true
+			return nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("inserting note: %w", db.Map(err))
+		}
+
+		if err := tx.GetContext(ctx, &row, qs, accountID.String(), idemKey); err != nil {
+			return fmt.Errorf("querying note of idem_key[%s]: %w", idemKey, db.Map(err))
+		}
+		if !bytes.Equal(row.BodyHash, hash) {
+			return ErrIdemConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return NFe{}, false, fmt.Errorf("create: %w", err)
+	}
+
+	nfe, err := row.toNFe()
+	if err != nil {
+		return NFe{}, false, fmt.Errorf("create: %w", err)
+	}
+	return nfe, created, nil
+}
+
+// Claim takes the next note to send, one at a time per account. It locks
+// the emitters row of an account that is not blocked and has a note due,
+// skipping accounts another transaction holds. Inside it, the note in
+// enviando or verificando (not stuck) comes first, and only when due; with
+// none, the oldest due note in the queue gets the next number reserved
+// (série, number, a random cNF, the key and issued_at now) and becomes
+// enviando. The note's attempts go up, next_try_at moves to now + lease,
+// and the claim commits before returning, so no transaction stays open
+// while SEFAZ answers. The scan's pause does not stop the emission. found
+// is false when there is nothing to send.
+func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (c Claimed, found bool, err error) {
+	const ql = `
+	SELECT e.account_id, e.data, e.serie, e.next_number, e.blocked_reason, e.updated_at, a.cnpj, a.uf
+	FROM emitters e
+	JOIN accounts a ON a.id = e.account_id
+	WHERE e.blocked_reason = ''
+		AND EXISTS (
+			SELECT 1 FROM emit_nfes n
+			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND (
+				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
+				OR (n.status = 'na_fila' AND NOT EXISTS (
+					SELECT 1 FROM emit_nfes m
+					WHERE m.account_id = e.account_id
+						AND m.status IN ('enviando', 'verificando') AND NOT m.stuck))))
+	LIMIT 1
+	FOR UPDATE OF e SKIP LOCKED`
+
+	// The lock query read an older snapshot: under the lock, ask again.
+	const qf = `
+	SELECT id, next_try_at FROM emit_nfes
+	WHERE account_id = $1 AND status IN ('enviando', 'verificando') AND NOT stuck
+	ORDER BY created_at, id
+	LIMIT 1`
+
+	const qq = `
+	SELECT id FROM emit_nfes
+	WHERE account_id = $1 AND status = 'na_fila' AND next_try_at <= $2
+	ORDER BY created_at, id
+	LIMIT 1`
+
+	const qt = `
+	UPDATE emit_nfes SET
+		attempts = attempts + 1, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $3
+	WHERE id = $1
+	RETURNING ` + nfeColumns
+
+	const qr = `
+	UPDATE emit_nfes SET
+		status = 'enviando', serie = $2, numero = $3, cnf = $4, key = $5, issued_at = $6,
+		attempts = attempts + 1, next_try_at = $7, seq = nextval('emit_seq'), updated_at = $6
+	WHERE id = $1
+	RETURNING ` + nfeColumns
+
+	err = db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		var er struct {
+			dbEmitter
+			CNPJ string `db:"cnpj"`
+			UF   int    `db:"uf"`
+		}
+		if err := tx.GetContext(ctx, &er, ql, now); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("locking an account with notes due: %w", db.Map(err))
+		}
+		emitter, err := er.toEmitter()
+		if err != nil {
+			return err
+		}
+
+		var row dbNFe
+		var flying struct {
+			ID        string    `db:"id"`
+			NextTryAt time.Time `db:"next_try_at"`
+		}
+		err = tx.GetContext(ctx, &flying, qf, er.AccountID)
+		switch {
+		case err == nil:
+			if flying.NextTryAt.After(now) {
+				return nil
+			}
+			if err := tx.GetContext(ctx, &row, qt, flying.ID, now.Add(lease), now); err != nil {
+				return fmt.Errorf("taking note[%s]: %w", flying.ID, db.Map(err))
+			}
+
+		case errors.Is(err, sql.ErrNoRows):
+			var id string
+			if err := tx.GetContext(ctx, &id, qq, er.AccountID, now); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				return fmt.Errorf("querying the queue: %w", db.Map(err))
+			}
+
+			numero := int(emitter.NextNumber)
+			cnf, err := dfe.RandomCNF(numero)
+			if err != nil {
+				return err
+			}
+			key, err := dfe.AccessKey(dfe.KeyParts{UF: er.UF, At: now, CNPJ: er.CNPJ, Serie: emitter.Serie, Numero: numero, CNF: cnf})
+			if err != nil {
+				return fmt.Errorf("key of note[%s]: %w", id, err)
+			}
+			if err := tx.GetContext(ctx, &row, qr, id, emitter.Serie, emitter.NextNumber, cnf, key, now, now.Add(lease)); err != nil {
+				return fmt.Errorf("reserving number %d for note[%s]: %w", numero, id, db.Map(err))
+			}
+
+		default:
+			return fmt.Errorf("querying the note in flight: %w", db.Map(err))
+		}
+
+		nfe, err := row.toNFe()
+		if err != nil {
+			return err
+		}
+		c, found = Claimed{NFe: nfe, Emitter: emitter}, true
+		return nil
+	})
+	if err != nil {
+		return Claimed{}, false, fmt.Errorf("claim: %w", err)
+	}
+	if !found {
+		return Claimed{}, false, nil
+	}
+
+	// The whole account is read after the commit; what the claim used of it
+	// (CNPJ and UF, read under the lock) never changes.
+	if c.Account, err = account.NewStore(s.db).ByID(ctx, c.NFe.AccountID); err != nil {
+		return Claimed{}, false, fmt.Errorf("claim: %w", err)
+	}
+	return c, true, nil
+}
+
+// Record stores what the worker learned about the note id, with the
+// account's emitters row locked, and gives the note a new seq.
+func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Time) error {
+	if r.Numbering == Block && r.BlockReason == "" {
+		return fmt.Errorf("record: note[%s]: %w: bloqueio sem motivo", id, ErrInvalid)
+	}
+	next := r.NextTryAt
+	if next.IsZero() {
+		next = now
+	}
+
+	const qu = `
+	UPDATE emit_nfes SET
+		status = $2, last_cstat = $3, last_message = $4,
+		protocol = CASE WHEN CAST($5 AS TEXT) = '' THEN protocol ELSE $5 END,
+		recibo = CASE WHEN CAST($6 AS TEXT) = '' THEN recibo ELSE $6 END,
+		signed_xml = COALESCE($7, signed_xml),
+		proc_xml = COALESCE($8, proc_xml),
+		next_try_at = $9, seq = nextval('emit_seq'), updated_at = $10
+	WHERE id = $1
+	RETURNING account_id, numero`
+
+	const qr = `
+	UPDATE emit_nfes SET
+		status = 'na_fila', serie = NULL, numero = NULL, cnf = NULL, key = NULL, issued_at = NULL,
+		signed_xml = NULL, recibo = '', attempts = 0, last_cstat = $2, last_message = $3,
+		next_try_at = $4, seq = nextval('emit_seq'), updated_at = $5
+	WHERE id = $1`
+
+	const qa = `UPDATE emitters SET next_number = GREATEST(next_number, $2 + 1) WHERE account_id = $1`
+	const qb = `UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`
+
+	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		accountID, err := lockNote(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+
+		if r.Numbering == ReleaseNumber || r.Numbering == Block {
+			if _, err := tx.ExecContext(ctx, qr, id.String(), r.CStat, r.Message, next, now); err != nil {
+				return fmt.Errorf("releasing the number: %w", db.Map(err))
+			}
+			if r.Numbering == Block {
+				if _, err := tx.ExecContext(ctx, qb, accountID, r.BlockReason); err != nil {
+					return fmt.Errorf("blocking the account: %w", db.Map(err))
+				}
+			}
+			return nil
+		}
+
+		var row struct {
+			AccountID string        `db:"account_id"`
+			Numero    sql.NullInt64 `db:"numero"`
+		}
+		err = tx.GetContext(ctx, &row, qu, id.String(), string(r.Status), r.CStat, r.Message, r.Protocol, r.Recibo,
+			r.SignedXML, r.ProcXML, next, now)
+		if err != nil {
+			return fmt.Errorf("updating note: %w", db.Map(err))
+		}
+
+		if r.Numbering == AdvanceNumber {
+			if !row.Numero.Valid {
+				return fmt.Errorf("%w: a nota não tem número para avançar", ErrInvalid)
+			}
+			if _, err := tx.ExecContext(ctx, qa, accountID, row.Numero.Int64); err != nil {
+				return fmt.Errorf("advancing the number: %w", db.Map(err))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("record: note[%s]: %w", id, err)
+	}
+	return nil
+}
+
+// After returns up to limit notes of the account that changed after the
+// cursor after, oldest change first.
+func (s *Store) After(ctx context.Context, accountID uuid.UUID, after int64, limit int) ([]NFe, error) {
+	limit = min(max(limit, 1), MaxPage)
+
+	const q = `SELECT ` + nfeColumns + ` FROM emit_nfes
+	WHERE account_id = $1 AND seq > $2
+	ORDER BY seq
+	LIMIT $3`
+
+	var rows []dbNFe
+	if err := s.db.SelectContext(ctx, &rows, q, accountID.String(), after, limit); err != nil {
+		return nil, fmt.Errorf("after: %w", db.Map(err))
+	}
+
+	nfes := make([]NFe, 0, len(rows))
+	for _, row := range rows {
+		n, err := row.toNFe()
+		if err != nil {
+			return nil, fmt.Errorf("after: %w", err)
+		}
+		nfes = append(nfes, n)
+	}
+	return nfes, nil
+}
+
+// ForClient returns the note when its account is linked to clientID, and
+// ErrNotFound otherwise.
+func (s *Store) ForClient(ctx context.Context, clientID, id uuid.UUID) (NFe, error) {
+	const q = `SELECT ` + nfeColumns + ` FROM emit_nfes
+	WHERE id = $1 AND account_id IN (SELECT account_id FROM client_accounts WHERE client_id = $2)`
+
+	var row dbNFe
+	if err := s.db.GetContext(ctx, &row, q, id.String(), clientID.String()); err != nil {
+		return NFe{}, fmt.Errorf("for client: %w", mapNoteErr(err))
+	}
+	n, err := row.toNFe()
+	if err != nil {
+		return NFe{}, fmt.Errorf("for client: %w", err)
+	}
+	return n, nil
+}
+
+// Retry gives a stuck note a fresh start: stuck false, attempts 0 and due
+// at now.
+func (s *Store) Retry(ctx context.Context, id uuid.UUID, now time.Time) error {
+	const q = `
+	UPDATE emit_nfes SET
+		stuck = false, attempts = 0, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $2
+	WHERE id = $1`
+
+	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		if _, err := lockNote(ctx, tx, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, q, id.String(), now); err != nil {
+			return fmt.Errorf("updating note: %w", db.Map(err))
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("retry: note[%s]: %w", id, err)
+	}
+	return nil
+}
+
+// =============================================================================
+
+// lockAccount locks the emitters row of the account, or returns
+// ErrNoEmitter.
+func lockAccount(ctx context.Context, tx *sqlx.Tx, accountID uuid.UUID) error {
+	const q = `SELECT account_id FROM emitters WHERE account_id = $1 FOR UPDATE`
+
+	var id string
+	if err := tx.GetContext(ctx, &id, q, accountID.String()); err != nil {
+		return fmt.Errorf("locking emitter: %w", mapErr(err))
+	}
+	return nil
+}
+
+// lockNote locks the emitters row of the note's account and returns the
+// account id, or ErrNotFound when there is no such note.
+func lockNote(ctx context.Context, tx *sqlx.Tx, id uuid.UUID) (string, error) {
+	const q = `
+	SELECT e.account_id FROM emitters e
+	JOIN emit_nfes n ON n.account_id = e.account_id
+	WHERE n.id = $1
+	FOR UPDATE OF e`
+
+	var accountID string
+	if err := tx.GetContext(ctx, &accountID, q, id.String()); err != nil {
+		return "", fmt.Errorf("locking the note's emitter: %w", mapNoteErr(err))
+	}
+	return accountID, nil
+}
+
+// mapNoteErr translates database errors about a note into the emit ones.
+func mapNoteErr(err error) error {
+	err = db.Map(err)
+	if errors.Is(err, db.ErrNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
+const nfeColumns = `id, account_id, idem_key, body_hash, reference, request, status, serie, numero, cnf,
+	key, issued_at, signed_xml, proc_xml, recibo, protocol, last_cstat, last_message, total_cents,
+	attempts, next_try_at, stuck, seq, created_at, updated_at`
+
+type dbNFe struct {
+	ID          string         `db:"id"`
+	AccountID   string         `db:"account_id"`
+	IdemKey     string         `db:"idem_key"`
+	BodyHash    []byte         `db:"body_hash"`
+	Reference   string         `db:"reference"`
+	Request     []byte         `db:"request"`
+	Status      string         `db:"status"`
+	Serie       sql.NullInt32  `db:"serie"`
+	Numero      sql.NullInt64  `db:"numero"`
+	CNF         sql.NullInt32  `db:"cnf"`
+	Key         sql.NullString `db:"key"`
+	IssuedAt    sql.NullTime   `db:"issued_at"`
+	SignedXML   []byte         `db:"signed_xml"`
+	ProcXML     []byte         `db:"proc_xml"`
+	Recibo      string         `db:"recibo"`
+	Protocol    string         `db:"protocol"`
+	LastCStat   string         `db:"last_cstat"`
+	LastMessage string         `db:"last_message"`
+	TotalCents  int64          `db:"total_cents"`
+	Attempts    int            `db:"attempts"`
+	NextTryAt   time.Time      `db:"next_try_at"`
+	Stuck       bool           `db:"stuck"`
+	Seq         int64          `db:"seq"`
+	CreatedAt   time.Time      `db:"created_at"`
+	UpdatedAt   time.Time      `db:"updated_at"`
+}
+
+func (row dbNFe) toNFe() (NFe, error) {
+	id, err := uuid.Parse(row.ID)
+	if err != nil {
+		return NFe{}, fmt.Errorf("parsing note id %q: %w", row.ID, err)
+	}
+	accountID, err := uuid.Parse(row.AccountID)
+	if err != nil {
+		return NFe{}, fmt.Errorf("parsing account id %q: %w", row.AccountID, err)
+	}
+
+	n := NFe{
+		ID:          id,
+		AccountID:   accountID,
+		IdemKey:     row.IdemKey,
+		BodyHash:    row.BodyHash,
+		Reference:   row.Reference,
+		Status:      Status(row.Status),
+		Key:         row.Key.String,
+		SignedXML:   row.SignedXML,
+		ProcXML:     row.ProcXML,
+		Recibo:      row.Recibo,
+		Protocol:    row.Protocol,
+		LastCStat:   row.LastCStat,
+		LastMessage: row.LastMessage,
+		TotalCents:  row.TotalCents,
+		Attempts:    row.Attempts,
+		NextTryAt:   row.NextTryAt,
+		Stuck:       row.Stuck,
+		Seq:         row.Seq,
+		CreatedAt:   row.CreatedAt,
+		UpdatedAt:   row.UpdatedAt,
+	}
+	if err := json.Unmarshal(row.Request, &n.Request); err != nil {
+		return NFe{}, fmt.Errorf("decoding the request of note[%s]: %w", row.ID, err)
+	}
+	if row.Serie.Valid {
+		v := int(row.Serie.Int32)
+		n.Serie = &v
+	}
+	if row.Numero.Valid {
+		v := row.Numero.Int64
+		n.Numero = &v
+	}
+	if row.CNF.Valid {
+		v := int(row.CNF.Int32)
+		n.CNF = &v
+	}
+	if row.IssuedAt.Valid {
+		t := row.IssuedAt.Time
+		n.IssuedAt = &t
+	}
+	return n, nil
+}

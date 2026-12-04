@@ -8,4 +8,7 @@ import "errors"
 var (
 	ErrNoEmitter = errors.New("a conta não tem dados de emitente")
 	ErrInvalid   = errors.New("emitente inválido")
+
+	ErrIdemConflict = errors.New("esta Idempotency-Key já foi usada com outro conteúdo")
+	ErrNotFound     = errors.New("nota não encontrada")
 )
