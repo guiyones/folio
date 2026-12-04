@@ -271,7 +271,7 @@ func noAnswer(pfxPath, signedName string) string {
 }
 
 // report prints what the answer means and writes the -proc.xml of an
-// authorized note next to signedName. Everything but an authorized note, and
+// authorized or denied note next to signedName. Everything but an authorized note, and
 // the 217 of a lookup (information, not a failure), is an error. pfxPath and
 // signedName go in the commands the messages suggest.
 func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out io.Writer) error {
@@ -292,7 +292,15 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 		fmt.Fprintf(out, "a SEFAZ não conhece esta nota (%s): reenvie a mesma nota com\n  folio nfe emitir --pfx %s --xml %s\n", r.CStat, pfxPath, signedName)
 		return nil
 	case dfe.OutcomeDenied:
-		fmt.Fprintf(out, "denegada (%s): %s\n", r.CStat, r.Motivo)
+		// A denied note spends its number, and its -proc.xml is kept like an
+		// authorized one's.
+		serie, numero := keyNumber(key)
+		fmt.Fprintf(out, "denegada (%s): %s\no número %s da série %s foi gasto e não pode ser usado de novo\n", r.CStat, r.Motivo, numero, serie)
+		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
+		if err := writeXML(proc, r.ProcXML); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, proc)
 		return errors.New("nota denegada")
 	case dfe.OutcomeNumberUsed:
 		return numberUsed(key, pfxPath, signedName, out)
@@ -315,10 +323,7 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 // and number in the folder of signedName should be looked up, since one of
 // them may be authorized.
 func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
-	serie, numero := strings.TrimLeft(key[22:25], "0"), strings.TrimLeft(key[25:34], "0")
-	if serie == "" {
-		serie = "0"
-	}
+	serie, numero := keyNumber(key)
 	fmt.Fprintf(out, "número %s da série %s já usado com outra chave (539).\n", numero, serie)
 
 	dir := filepath.Dir(signedName)
@@ -343,6 +348,16 @@ func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
 		fmt.Fprintf(out, "não achei nota anterior com este número em %s; antes de trocar de número, confira se esta venda já não foi emitida por outro sistema\n", dir)
 	}
 	return errors.New("número já usado")
+}
+
+// keyNumber returns the series and the number in the access key, without
+// the leading zeros.
+func keyNumber(key string) (serie, numero string) {
+	serie, numero = strings.TrimLeft(key[22:25], "0"), strings.TrimLeft(key[25:34], "0")
+	if serie == "" {
+		serie = "0" // series 0 is valid; the number starts at 1
+	}
+	return serie, numero
 }
 
 // consultar asks SEFAZ about a signed note kept by montar or emitir and, if

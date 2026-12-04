@@ -87,11 +87,11 @@ go run ./cmd/folio nfe emitir --pfx cert.pfx --xml out/<chave>-assinada.xml     
 go run ./cmd/folio nfe consultar --pfx cert.pfx --xml out/<chave>-assinada.xml
 ```
 
-`emitir` monta, assina, grava `out/<chave>-assinada.xml` antes de enviar e, se a nota for autorizada, grava `out/<chave>-proc.xml` ao lado.
+`emitir` monta, assina, grava `out/<chave>-assinada.xml` antes de enviar e, se a nota for autorizada ou denegada, grava `out/<chave>-proc.xml` ao lado. A denegada gasta o número.
 
 `emitir --xml` reenvia um XML já assinado, sem montar outro: a chave e o cNF são os mesmos, então a SEFAZ nunca vê duas notas diferentes com o mesmo número. O ambiente vem do `tpAmb` da nota e a UF, da chave; o certificado precisa ser do CNPJ da chave. Não aceita junto as opções de montar (`--nota`, `--emitente`, `--numero`, `--serie`, `--amb`, `--out`). Use quando `consultar` responder que a SEFAZ não conhece a nota (217).
 
-`consultar` pergunta à SEFAZ pela nota assinada, no ambiente do `tpAmb` dela, e grava o `-proc.xml` se ela estiver autorizada. Rode-o sempre que um envio ficar sem resposta, antes de tentar de novo.
+`consultar` pergunta à SEFAZ pela nota assinada, no ambiente do `tpAmb` dela, e grava o `-proc.xml` se ela estiver autorizada ou denegada. Rode-o sempre que um envio ficar sem resposta, antes de tentar de novo.
 
 ## Desenvolvimento
 

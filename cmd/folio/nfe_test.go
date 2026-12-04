@@ -278,7 +278,7 @@ func TestNfeEmitirRejected(t *testing.T) {
 func TestNfeEmitirDenied(t *testing.T) {
 	setRespTec(t)
 	fakeAuthorizer(t, func(action, key string) []byte {
-		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "301", "Uso Denegado", "141260000000002"))
+		return dfetest.AutorizacaoResponse("104", "Lote processado", "", dfetest.ProtNFe(key, "302", "Uso Denegado: Irregularidade fiscal do destinatario", "141260000000002"))
 	})
 	args, outDir := emitirArgs(t, "../../docs/exemplos/nota.json")
 
@@ -286,12 +286,41 @@ func TestNfeEmitirDenied(t *testing.T) {
 	if err := nfe(context.Background(), args, &out); err == nil {
 		t.Fatal("expected an error")
 	}
-	if !strings.Contains(out.String(), "denegada (301): Uso Denegado") {
-		t.Errorf("out = %q", out.String())
+	checkDenied(t, out.String(), outDir)
+}
+
+// checkDenied fails the test unless out tells the denial of note 7 of
+// series 1 and its -proc.xml was written in outDir.
+func checkDenied(t *testing.T, out, outDir string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(outDir, "*-proc.xml"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("proc files = %v, err = %v; out = %q", files, err, out)
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*-proc.xml")); len(files) != 0 { // no folder or no file both mean none
-		t.Errorf("proc written: %v", files)
+	if !bytes.Contains(mustRead(t, files[0]), []byte("<cStat>302</cStat>")) {
+		t.Errorf("proc without the protNFe of the denial")
 	}
+	if st, err := os.Stat(files[0]); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, err = %v", st, err)
+	}
+	want := "denegada (302): Uso Denegado: Irregularidade fiscal do destinatario\n" +
+		"o número 7 da série 1 foi gasto e não pode ser usado de novo\n" + files[0] + "\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("out = %q, want %q", out, want)
+	}
+}
+
+func TestNfeConsultarDenied(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("302", "x", key, dfetest.ProtNFe(key, "302", "Uso Denegado: Irregularidade fiscal do destinatario", "141260000000006"), "")
+	})
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out); err == nil {
+		t.Fatal("expected an error")
+	}
+	checkDenied(t, out.String(), filepath.Dir(signed))
 }
 
 func TestNfeEmitirNumberUsed(t *testing.T) {
