@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key strin
 		return AuthResult{}, fmt.Errorf("lendo retConsSitNFe: %w", err)
 	}
 	if !found {
-		return AuthResult{}, fmt.Errorf("a resposta não tem retConsSitNFe")
+		return AuthResult{}, errors.New("a resposta não tem retConsSitNFe")
 	}
 
 	if ret.Prot != nil {
@@ -113,11 +114,9 @@ func protResult(data, nfe []byte, key string, p xmlProt) (AuthResult, error) {
 		Protocol: strings.TrimSpace(p.NProt),
 	}
 	r.Outcome = protOutcome(r.CStat)
-	if s := strings.TrimSpace(p.DhRecbto); s != "" {
-		at, err := time.Parse(time.RFC3339, s)
-		if err != nil {
-			return AuthResult{}, fmt.Errorf("dhRecbto %q do protNFe: %w", s, err)
-		}
+	// An unreadable dhRecbto leaves At zero: the outcome, signed by SEFAZ in
+	// the protNFe, matters more than the time.
+	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(p.DhRecbto)); err == nil {
 		r.At = at
 	}
 

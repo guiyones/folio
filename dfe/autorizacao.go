@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -50,6 +51,11 @@ const (
 	retAutorizacaoAction = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeRetAutorizacao4/nfeRetAutorizacaoLote"
 )
 
+// ErrRecibo is returned by RetAutorizacao when SEFAZ could not answer about
+// the receipt (such as 106, lote não localizado). It says nothing about the
+// note: ask with ConsultaProtocolo before reusing its number.
+var ErrRecibo = errors.New("a SEFAZ não respondeu pelo recibo")
+
 // reciboRE matches nRec, the 15 digits of a lot receipt.
 var reciboRE = regexp.MustCompile(`^[0-9]{15}$`)
 
@@ -91,7 +97,7 @@ func (c *Client) Autorizar(ctx context.Context, signed []byte) (AuthResult, erro
 		return AuthResult{}, fmt.Errorf("lendo retEnviNFe: %w", err)
 	}
 	if !found {
-		return AuthResult{}, fmt.Errorf("a resposta não tem retEnviNFe")
+		return AuthResult{}, errors.New("a resposta não tem retEnviNFe")
 	}
 
 	r, err := loteResult(data, nfe, key, ret, strings.TrimSpace(ret.InfRec), cStatLoteRecebido)
@@ -103,7 +109,10 @@ func (c *Client) Autorizar(ctx context.Context, signed []byte) (AuthResult, erro
 
 // RetAutorizacao asks for the result of the lot with receipt recibo, which
 // carried the signed note. A lot still being processed (105) gives OutcomePending
-// again.
+// again; 108 and 109 OutcomeUnavailable. Any other lot status means SEFAZ
+// could not answer about the receipt and comes back as an error wrapping
+// ErrRecibo, so the caller asks with ConsultaProtocolo instead of reusing
+// the number.
 func (c *Client) RetAutorizacao(ctx context.Context, signed []byte, recibo string) (AuthResult, error) {
 	if c.auth == nil {
 		return AuthResult{}, ErrNoAuthorizer
@@ -131,7 +140,15 @@ func (c *Client) RetAutorizacao(ctx context.Context, signed []byte, recibo strin
 		return AuthResult{}, fmt.Errorf("lendo retConsReciNFe: %w", err)
 	}
 	if !found {
-		return AuthResult{}, fmt.Errorf("a resposta não tem retConsReciNFe")
+		return AuthResult{}, errors.New("a resposta não tem retConsReciNFe")
+	}
+
+	// A lot status other than these is a failure of the receipt lookup (106
+	// lote não localizado, 248, 656...), not a refusal of the note.
+	switch cStat := strings.TrimSpace(ret.CStat); cStat {
+	case cStatLoteProcessado, cStatLoteProcessando, cStatParalisadoMomento, cStatParalisadoSemPrev:
+	default:
+		return AuthResult{}, fmt.Errorf("NFeRetAutorizacao4: %w: lote %s: %s", ErrRecibo, cStat, strings.TrimSpace(ret.XMotivo))
 	}
 
 	nRec := strings.TrimSpace(ret.NRec)
@@ -147,7 +164,8 @@ func (c *Client) RetAutorizacao(ctx context.Context, signed []byte, recibo strin
 
 // loteResult reads the lot status: 104 gives the result of the protNFe,
 // pending (103 when sending, 105 when asking) gives OutcomePending with the
-// receipt, 108 and 109 OutcomeUnavailable, and anything else OutcomeRejected.
+// receipt, 108 and 109 OutcomeUnavailable, and anything else OutcomeRejected
+// (RetAutorizacao turns the other statuses into ErrRecibo before).
 func loteResult(data, nfe []byte, key string, ret retLote, recibo, pending string) (AuthResult, error) {
 	cStat := strings.TrimSpace(ret.CStat)
 	r := AuthResult{CStat: cStat, Motivo: strings.TrimSpace(ret.XMotivo), Recibo: recibo}
@@ -155,7 +173,7 @@ func loteResult(data, nfe []byte, key string, ret retLote, recibo, pending strin
 	switch cStat {
 	case cStatLoteProcessado:
 		if ret.Prot == nil {
-			return AuthResult{}, fmt.Errorf("lote processado (104) sem protNFe")
+			return AuthResult{}, errors.New("lote processado (104) sem protNFe")
 		}
 		p, err := protResult(data, nfe, key, *ret.Prot)
 		if err != nil {

@@ -2,6 +2,7 @@ package dfe_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -252,4 +253,49 @@ func TestAutorizarTimeout(t *testing.T) {
 	if r.Outcome != 0 || r.CStat != "" {
 		t.Errorf("result = %+v, want none", r)
 	}
+}
+
+func TestRetAutorizacaoReciboFailure(t *testing.T) {
+	_, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.RetAutorizacaoResponse("106", "Lote nao localizado", nRec, "")))
+
+	r, err := c.RetAutorizacao(context.Background(), signed, nRec)
+	if !errors.Is(err, dfe.ErrRecibo) {
+		t.Fatalf("err = %v, want ErrRecibo", err)
+	}
+	if !strings.Contains(err.Error(), "106") || !strings.Contains(err.Error(), "Lote nao localizado") {
+		t.Errorf("err = %v, want cStat and xMotivo", err)
+	}
+	if r.Outcome != 0 || r.CStat != "" || r.Recibo != "" {
+		t.Errorf("result = %+v, want none", r)
+	}
+}
+
+func TestRetAutorizacaoUnavailable(t *testing.T) {
+	_, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.RetAutorizacaoResponse("108", "Servico paralisado momentaneamente", nRec, "")))
+
+	r, err := c.RetAutorizacao(context.Background(), signed, nRec)
+	if err != nil {
+		t.Fatalf("ret autorizacao: %v", err)
+	}
+	if r.Outcome != dfe.OutcomeUnavailable || r.Recibo != nRec {
+		t.Errorf("result = %+v", r)
+	}
+}
+
+func TestAutorizarBadDhRecbto(t *testing.T) {
+	key, signed := signedNote(t)
+	prot := strings.Replace(dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", nProt),
+		"2026-12-03T10:30:05-03:00", "2026-12-03 10:30:05", 1)
+	c, _ := authClient(t, answer(dfetest.AutorizacaoResponse("104", "Lote processado", "", prot)))
+
+	r, err := c.Autorizar(context.Background(), signed)
+	if err != nil {
+		t.Fatalf("autorizar: %v", err)
+	}
+	if r.Outcome != dfe.OutcomeAuthorized || r.Protocol != nProt || !r.At.IsZero() {
+		t.Errorf("result = %+v, want Authorized with zero At", r)
+	}
+	checkProc(t, r.ProcXML, signed, prot)
 }
