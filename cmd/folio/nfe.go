@@ -277,12 +277,8 @@ func noAnswer(pfxPath, signedName string) string {
 func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out io.Writer) error {
 	switch r.Outcome {
 	case dfe.OutcomeAuthorized:
-		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
-		if err := writeXML(proc, r.ProcXML); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "autorizada, protocolo %s\n%s\n", r.Protocol, proc)
-		return nil
+		fmt.Fprintf(out, "autorizada, protocolo %s\n", r.Protocol)
+		return writeProc(r, key, pfxPath, signedName, "autorizada", out)
 	case dfe.OutcomeNotFound:
 		if !lookup {
 			// Only a lookup can answer 217; from a send it is unexpected.
@@ -296,11 +292,9 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 		// authorized one's.
 		serie, numero := keyNumber(key)
 		fmt.Fprintf(out, "denegada (%s): %s\no número %s da série %s foi gasto e não pode ser usado de novo\n", r.CStat, r.Motivo, numero, serie)
-		proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
-		if err := writeXML(proc, r.ProcXML); err != nil {
+		if err := writeProc(r, key, pfxPath, signedName, "denegada", out); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, proc)
 		return errors.New("nota denegada")
 	case dfe.OutcomeNumberUsed:
 		return numberUsed(key, pfxPath, signedName, out)
@@ -316,6 +310,20 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 	}
 	fmt.Fprintf(out, "rejeitada (%s): %s\n", r.CStat, r.Motivo)
 	return errors.New("nota rejeitada")
+}
+
+// writeProc writes the -proc.xml of the note, authorized or denied as
+// state says, next to signedName and prints its path. The outcome was
+// already printed: when the write fails, the note keeps it, and a lookup
+// writes the file again.
+func writeProc(r dfe.AuthResult, key, pfxPath, signedName, state string, out io.Writer) error {
+	proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
+	if err := writeXML(proc, r.ProcXML); err != nil {
+		fmt.Fprintf(out, "a nota está %s, mas o -proc.xml não foi gravado; para recuperá-lo, consulte:\n  %s\n", state, consultarCmd(pfxPath, signedName))
+		return err
+	}
+	fmt.Fprintln(out, proc)
+	return nil
 }
 
 // numberUsed explains a 539: the series and number of key went with another

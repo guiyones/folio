@@ -779,3 +779,35 @@ func mustRead(t *testing.T, name string) []byte {
 	}
 	return data
 }
+
+func TestNfeProcWriteFails(t *testing.T) {
+	tests := []struct {
+		name, cStat, motivo, say string
+	}{
+		{"Authorized", "100", "Autorizado o uso da NF-e", "autorizada, protocolo 141260000000007\na nota está autorizada"},
+		{"Denied", "302", "Uso Denegado", "denegada (302): Uso Denegado\no número 7 da série 1 foi gasto e não pode ser usado de novo\na nota está denegada"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pfx, signed := signedFile(t)
+			fakeAuthorizer(t, func(action, key string) []byte {
+				return dfetest.ConsultaResponse(tt.cStat, tt.motivo, key, dfetest.ProtNFe(key, tt.cStat, tt.motivo, "141260000000007"), "")
+			})
+			// A folder in the way of the -proc.xml makes the write fail.
+			proc := strings.TrimSuffix(signed, "-assinada.xml") + "-proc.xml"
+			if err := os.Mkdir(proc, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out)
+			if err == nil || !strings.Contains(err.Error(), proc) {
+				t.Errorf("err = %v, want the failed write of %s", err, proc)
+			}
+			want := tt.say + ", mas o -proc.xml não foi gravado; para recuperá-lo, consulte:\n  folio nfe consultar --pfx " + pfx + " --xml " + signed + "\n"
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("out = %q, want %q", out.String(), want)
+			}
+		})
+	}
+}
