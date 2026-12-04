@@ -93,7 +93,7 @@ func TestNfeMontarProblems(t *testing.T) {
 	if !strings.Contains(out.String(), "a nota precisa de pelo menos um item") {
 		t.Errorf("problems not printed: %q", out.String())
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*")); len(files) != 0 { // a missing folder just means nothing was written
+	if files := glob(t, filepath.Join(outDir, "*")); len(files) != 0 {
 		t.Errorf("files written: %v", files)
 	}
 }
@@ -171,7 +171,7 @@ func TestNfeMontarExpiredCertificate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("err = %v, want %q", err, want)
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*")); len(files) != 0 { // a missing folder just means nothing was written
+	if files := glob(t, filepath.Join(outDir, "*")); len(files) != 0 {
 		t.Errorf("files written: %v", files)
 	}
 }
@@ -267,10 +267,10 @@ func TestNfeEmitirRejected(t *testing.T) {
 	if !strings.Contains(out.String(), "rejeitada (778): NCM inexistente") {
 		t.Errorf("out = %q", out.String())
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*-proc.xml")); len(files) != 0 { // no folder or no file both mean none
+	if files := glob(t, filepath.Join(outDir, "*-proc.xml")); len(files) != 0 {
 		t.Errorf("proc written: %v", files)
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*-assinada.xml")); len(files) != 1 {
+	if files := glob(t, filepath.Join(outDir, "*-assinada.xml")); len(files) != 1 {
 		t.Errorf("signed not kept: %v", files)
 	}
 }
@@ -424,7 +424,7 @@ func TestNfeEmitirPendingThenAuthorized(t *testing.T) {
 	if !strings.Contains(out.String(), "autorizada, protocolo 141260000000003") || calls != 3 || *waits != 3 {
 		t.Errorf("out = %q, calls = %d, waits = %d", out.String(), calls, *waits)
 	}
-	if files, _ := filepath.Glob(filepath.Join(outDir, "*-proc.xml")); len(files) != 1 {
+	if files := glob(t, filepath.Join(outDir, "*-proc.xml")); len(files) != 1 {
 		t.Errorf("proc files = %v", files)
 	}
 }
@@ -769,6 +769,17 @@ func TestNfeEmitirResendWrongCertificate(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "a nota é de 11222333000181, mas o certificado é de 12345678000195") || requests != 0 {
 		t.Errorf("err = %v, requests = %d", err, requests)
 	}
+}
+
+// glob is filepath.Glob failing the test on a bad pattern. A missing folder
+// gives no files, as an empty one.
+func glob(t *testing.T, pattern string) []string {
+	t.Helper()
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		t.Fatalf("glob %s: %v", pattern, err)
+	}
+	return files
 }
 
 func mustRead(t *testing.T, name string) []byte {
