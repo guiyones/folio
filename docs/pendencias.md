@@ -60,3 +60,5 @@
 | 54 | construção | melhoria | P | `folio nfe montar` pede a senha do certificado antes de validar a nota; com nota inválida, a senha é digitada à toa. Validar a nota (sem o certificado) antes de abrir o .pfx. | aberto |
 | 55 | construção | melhoria | P | `folio nfe emitir` espera 1s fixo entre as consultas do recibo; usar o `tMed` do `infRec` (o `dfe.AuthResult` ainda não o expõe). | aberto |
 | 56 | revisão | bug | M | `folio nfe consultar` mostra como autorizada uma nota já cancelada (cStat 101/135 no retorno da consulta). Tratar na Etapa 4 (T12), junto com a máquina de situações. | aberto |
+| 57 | revisão | melhoria | P | `folio nfe emitir --xml` reenvia com o dhEmi original (a chave não muda). Se passar muito tempo, a SEFAZ rejeita por data de emissão atrasada (228) e a mensagem só diz "rejeitada"; explicar que a nota precisa ser montada de novo com outro número. | aberto |
+| 58 | revisão | melhoria | P | `cmd/folio/nfe.go` Os comandos sugeridos não põem aspas nos caminhos; caminho com espaço quebra o copiar e colar. | aberto |
