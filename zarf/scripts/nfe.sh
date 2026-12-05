@@ -13,6 +13,7 @@
 #   nfe.sh xml      <conta> <nfe>        (imprime o nfeProc)
 #   nfe.sh pdf      <conta> <nfe>        (grava <nfe>.pdf)
 #   nfe.sh cancelar <conta> <nfe> "<justificativa>"
+#   nfe.sh eventos  <conta> <nfe>        (os cancelamentos pedidos)
 set -euo pipefail
 
 usage() {
@@ -142,10 +143,52 @@ pdf)
 
 cancelar)
 	need $# 3
-	status=$(call POST "/v1/accounts/$1/nfe/$2/cancelamento" -H 'Content-Type: application/json' \
-		--data-binary "$(jq -n --arg j "$3" '{justification: $j}')")
+	conta=$1 id=$2
+	# A justificativa não é segredo, mas vai por arquivo como o resto do
+	# corpo: o jq monta o JSON e cuida das aspas.
+	jq -n --arg j "$3" '{justification: $j}' >"$tmp/pedido"
+	status=$(call POST "/v1/accounts/$conta/nfe/$id/cancelamento" -H 'Content-Type: application/json' \
+		--data-binary @"$tmp/pedido")
 	expect 202 "$status"
-	line
+
+	last=""
+	for _ in $(seq 0 30); do
+		now=$(line)
+		if [ "$now" != "$last" ]; then
+			echo "$(date +%T)  $now"
+			last=$now
+		fi
+		# A SEFAZ homologou (cancelada) ou recusou (a nota volta a autorizada).
+		case $(jq -r '.status' "$body") in
+		cancelada | autorizada) break ;;
+		esac
+
+		sleep 2
+		status=$(call GET "/v1/accounts/$conta/nfe/$id")
+		expect 200 "$status"
+	done
+
+	situacao=$(jq -r .status "$body")
+	case $situacao in
+	cancelada) ;;
+	autorizada)
+		status=$(call GET "/v1/accounts/$conta/nfe/$id/eventos")
+		expect 200 "$status"
+		motivo=$(jq -r '.items | last | if . then "\(.cstat) \(.message)" else "" end' "$body")
+		echo "a SEFAZ recusou o cancelamento${motivo:+: $motivo}; a nota continua autorizada"
+		exit 1
+		;;
+	*) echo "ainda $situacao depois de 60 s; acompanhe com: nfe.sh eventos $conta $id" ;;
+	esac
+	;;
+
+eventos)
+	need $# 2
+	status=$(call GET "/v1/accounts/$1/nfe/$2/eventos")
+	expect 200 "$status"
+	printf 'CRIADO\tTIPO\tSITUAÇÃO\tCSTAT\tMOTIVO\tJUSTIFICATIVA\n'
+	jq -r '.items[] | [.created_at, .type, .status, (if .cstat == "" then "-" else .cstat end),
+		(if .message == "" then "-" else .message end), .justification] | @tsv' "$body"
 	;;
 
 *)

@@ -129,7 +129,26 @@ Preparação, uma vez só. `FOLIO_DB_URL`, `FOLIO_CERT_KEY` e os quatro `FOLIO_R
    zarf/scripts/nfe.sh emitir <conta> docs/exemplos/nota.json pedido-1
    ```
 
-`emitir` envia a nota e mostra cada mudança de situação por até 60 segundos. Os outros atalhos: `nfe.sh ver <conta> <nfe>`, `nfe.sh listar <conta>` e `nfe.sh xml <conta> <nfe>`. Uma nota que parou depois de muitas tentativas (`stuck`) volta para a fila com `go run ./cmd/folio admin nfe-retry --nfe <nfe>`.
+`emitir` envia a nota e mostra cada mudança de situação por até 60 segundos. Os outros atalhos: `nfe.sh ver <conta> <nfe>`, `nfe.sh listar <conta>`, `nfe.sh xml <conta> <nfe>` e `nfe.sh pdf <conta> <nfe>`. Uma nota que parou depois de muitas tentativas (`stuck`) volta para a fila com `go run ./cmd/folio admin nfe-retry --nfe <nfe>`.
+
+### Cancelar uma nota
+
+Só nota `autorizada` pode ser cancelada, e o prazo quem confere é a SEFAZ. Pela API, `POST /v1/accounts/<conta>/nfe/<nfe>/cancelamento` com `{"justification": "..."}` (de 15 a 255 caracteres, sem quebra de linha) responde 202 e a nota passa a `cancelando`. O folio envia o evento de cancelamento em seguida:
+
+- homologado pela SEFAZ, a nota fica `cancelada` e o PDF passa a sair com a marca CANCELADA (enquanto está em `cancelando`, o PDF sai sem a marca, porque a nota ainda vale);
+- recusado (fora do prazo, por exemplo), a nota volta a `autorizada` e o motivo fica no evento, em `GET /v1/accounts/<conta>/nfe/<nfe>/eventos`;
+- sem resposta da SEFAZ, o folio tenta de novo sozinho, com espera crescente, e a nota continua em `cancelando`.
+
+Enquanto um cancelamento da conta espera a SEFAZ, as notas novas dessa conta ficam na fila: o folio fala com a SEFAZ uma coisa de cada vez por conta.
+
+Pelo terminal:
+
+```sh
+zarf/scripts/nfe.sh cancelar <conta> <nfe> "Pedido emitido em duplicidade por engano"
+zarf/scripts/nfe.sh eventos  <conta> <nfe>
+```
+
+`cancelar` acompanha a nota por até 60 segundos, até ela ficar `cancelada` ou voltar a `autorizada` com o motivo da recusa. `eventos` lista os cancelamentos pedidos e o que a SEFAZ respondeu a cada um.
 
 ## Desenvolvimento
 
