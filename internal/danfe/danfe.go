@@ -6,6 +6,7 @@ package danfe
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -175,16 +176,11 @@ func Render(proc []byte, mark Mark) ([]byte, error) {
 		r.marks = append(r.marks, markHomologation)
 	}
 
-	flex := width
-	for _, c := range columns {
-		flex -= c.w
-	}
+	var colW [len(columns)]float64
 	for i, c := range columns {
-		r.colW[i] = c.w
-		if c.w == 0 {
-			r.colW[i] = flex
-		}
+		colW[i] = c.w
 	}
+	copy(r.colW[:], flexWidths(width, colW[:]...))
 
 	// The sheets are split before anything is drawn, because every header
 	// prints the total of sheets.
@@ -627,16 +623,14 @@ type cell struct {
 // row draws the cells side by side from x, y, filling the width w, and
 // returns the y under them.
 func (r *renderer) row(x, y, w float64, cells ...cell) float64 {
-	flex := w
-	for _, c := range cells {
-		flex -= c.w
+	widths := make([]float64, len(cells))
+	for i, c := range cells {
+		widths[i] = c.w
 	}
+	widths = flexWidths(w, widths...)
 
-	for _, c := range cells {
-		cw := c.w
-		if cw == 0 {
-			cw = flex
-		}
+	for i, c := range cells {
+		cw := widths[i]
 		font := pdf.Helvetica
 		if c.bold {
 			font = pdf.HelveticaBold
@@ -649,6 +643,26 @@ func (r *renderer) row(x, y, w float64, cells ...cell) float64 {
 	}
 
 	return y + fieldH
+}
+
+// flexWidths returns the widths with each 0 replaced by what the others
+// leave of total, shared equally when more than one is 0.
+func flexWidths(total float64, widths ...float64) []float64 {
+	var flexible int
+	for _, w := range widths {
+		total -= w
+		if w == 0 {
+			flexible++
+		}
+	}
+
+	out := slices.Clone(widths)
+	for i, w := range out {
+		if w == 0 {
+			out[i] = total / float64(flexible)
+		}
+	}
+	return out
 }
 
 // title writes the name of a block and returns the y of its boxes.
