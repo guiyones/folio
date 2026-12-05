@@ -1,0 +1,254 @@
+package pdf_test
+
+import (
+	"bytes"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/guiyones/folio/internal/platform/pdf"
+)
+
+// sampleDoc builds a two page document with accented text and every kind of
+// drawing the package offers.
+func sampleDoc(t *testing.T) []byte {
+	t.Helper()
+
+	d := pdf.New()
+	d.AddPage()
+	d.Rect(20, 20, 200, 60, 0.5)
+	d.Line(20, 50, 220, 50, 1)
+	d.Text(30, 40, pdf.HelveticaBold, 12, "Ação São Paulo — 1º")
+	d.Gray(0.8)
+	d.FillRect(20, 100, 200, 20)
+	d.Gray(0)
+	d.Text(30, 114, pdf.Helvetica, 9, "Preço: R$ 10,00 € “aspas”")
+	d.AddPage()
+	d.Text(30, 40, pdf.Helvetica, 10, "Segunda página")
+
+	b, err := d.Bytes()
+	if err != nil {
+		t.Fatalf("bytes: %v", err)
+	}
+	return b
+}
+
+// writeTemp saves the document in the test's temporary directory.
+func writeTemp(t *testing.T, b []byte) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "doc.pdf")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+	return path
+}
+
+// qpdfCheck runs qpdf --check and fails on any error or warning.
+func qpdfCheck(t *testing.T, b []byte) string {
+	t.Helper()
+
+	if _, err := exec.LookPath("qpdf"); err != nil {
+		t.Skip("qpdf not installed")
+	}
+
+	out, err := exec.Command("qpdf", "--check", writeTemp(t, b)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("qpdf --check: %v\n%s", err, out)
+	}
+	if strings.Contains(strings.ToLower(string(out)), "warning") {
+		t.Fatalf("qpdf --check reported warnings:\n%s", out)
+	}
+	return string(out)
+}
+
+func TestPDFQpdfCheck(t *testing.T) {
+	b := sampleDoc(t)
+
+	if !bytes.HasPrefix(b, []byte("%PDF-1.4\n")) {
+		t.Fatalf("header: got %q", b[:min(len(b), 12)])
+	}
+	for _, want := range []string{"/BaseFont /Helvetica ", "/BaseFont /Helvetica-Bold ", "/Encoding /WinAnsiEncoding", "/Filter /FlateDecode", "/Count 2"} {
+		if !bytes.Contains(b, []byte(want)) {
+			t.Errorf("document does not contain %q", want)
+		}
+	}
+
+	qpdfCheck(t, b)
+
+	out, err := exec.Command("qpdf", "--show-npages", writeTemp(t, b)).Output()
+	if err != nil {
+		t.Fatalf("qpdf --show-npages: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "2" {
+		t.Fatalf("pages: got %s, want 2", got)
+	}
+}
+
+func TestPDFTextExtract(t *testing.T) {
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext not installed")
+	}
+
+	out, err := exec.Command("pdftotext", "-layout", writeTemp(t, sampleDoc(t)), "-").Output()
+	if err != nil {
+		t.Fatalf("pdftotext: %v", err)
+	}
+
+	for _, want := range []string{"Ação São Paulo — 1º", "R$ 10,00 € “aspas”", "Segunda página"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("extracted text does not contain %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTextWidth(t *testing.T) {
+	tests := []struct {
+		name string
+		font pdf.Font
+		size float64
+		s    string
+		want float64
+	}{
+		{"helvetica-A", pdf.Helvetica, 10, "A", 6.67},
+		{"bold-W", pdf.HelveticaBold, 10, "W", 9.44},
+		{"empty", pdf.Helvetica, 10, "", 0},
+		{"accented", pdf.Helvetica, 10, "ção", 5.00 + 5.56 + 5.56},
+		{"unmapped-as-question", pdf.Helvetica, 10, "😀", 5.56},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := pdf.TextWidth(tt.font, tt.size, tt.s)
+			if math.Abs(got-tt.want) > 1e-9 {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWrap(t *testing.T) {
+	const width = 100
+
+	words := make([]string, 30)
+	for i := range words {
+		words[i] = []string{"nota", "fiscal", "eletrônica", "de", "São", "Paulo"}[i%6]
+	}
+	text := strings.Join(words, " ")
+
+	lines := pdf.Wrap(pdf.Helvetica, 10, text, width)
+	if len(lines) < 2 {
+		t.Fatalf("lines: got %d, want more than one", len(lines))
+	}
+	for i, line := range lines {
+		if w := pdf.TextWidth(pdf.Helvetica, 10, line); w > width {
+			t.Errorf("line %d %q is %v wide, over %d", i, line, w, width)
+		}
+	}
+	if got := strings.Join(lines, " "); got != text {
+		t.Fatalf("joined lines:\ngot  %q\nwant %q", got, text)
+	}
+}
+
+func TestWrapLongWord(t *testing.T) {
+	const width = 50
+
+	word := strings.Repeat("çW", 20)
+
+	lines := pdf.Wrap(pdf.Helvetica, 10, "a "+word+" b", width)
+	for i, line := range lines {
+		if w := pdf.TextWidth(pdf.Helvetica, 10, line); w > width {
+			t.Errorf("line %d %q is %v wide, over %d", i, line, w, width)
+		}
+	}
+	if got := strings.ReplaceAll(strings.Join(lines, ""), " ", ""); got != "a"+word+"b" {
+		t.Fatalf("joined lines: got %q", got)
+	}
+}
+
+func TestWrapEmpty(t *testing.T) {
+	if lines := pdf.Wrap(pdf.Helvetica, 10, "   ", 100); len(lines) != 0 {
+		t.Fatalf("got %q, want no lines", lines)
+	}
+}
+
+func TestWinAnsi(t *testing.T) {
+	tests := []struct {
+		in   string
+		want []byte
+	}{
+		{"€", []byte{0x80}},
+		{"ç", []byte{0xE7}},
+		{"😀", []byte("?")},
+		{"Az~", []byte("Az~")},
+		{"\u00a0ÿ", []byte{0xA0, 0xFF}},
+		{"‚ƒ„…†‡ˆ‰Š‹ŒŽ", []byte{0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8E}},
+		{"‘’“”•–—˜™š›œžŸ", []byte{0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9E, 0x9F}},
+		{"a\tb\nc", []byte("a?b?c")},
+		{"\u0081\u008d", []byte("??")},
+		{"Ω\xff", []byte("??")},
+	}
+
+	for _, tt := range tests {
+		if got := pdf.ToWinAnsi(tt.in); !bytes.Equal(got, tt.want) {
+			t.Errorf("%q: got % X, want % X", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestEscape(t *testing.T) {
+	const text = `a(b)c\`
+
+	d := pdf.New()
+	d.AddPage()
+	d.Text(30, 40, pdf.Helvetica, 10, text)
+	d.Text(30, 60, pdf.Helvetica, 10, "depois")
+
+	b, err := d.Bytes()
+	if err != nil {
+		t.Fatalf("bytes: %v", err)
+	}
+	qpdfCheck(t, b)
+
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext not installed")
+	}
+
+	out, err := exec.Command("pdftotext", "-layout", writeTemp(t, b), "-").Output()
+	if err != nil {
+		t.Fatalf("pdftotext: %v", err)
+	}
+	for _, want := range []string{text, "depois"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("extracted text does not contain %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestBytesWithoutPages(t *testing.T) {
+	if _, err := pdf.New().Bytes(); err == nil {
+		t.Fatal("got nil, want an error for a document without pages")
+	}
+}
+
+func TestDrawBeforeAddPage(t *testing.T) {
+	d := pdf.New()
+	d.Text(30, 40, pdf.Helvetica, 10, "sem página")
+
+	b, err := d.Bytes()
+	if err != nil {
+		t.Fatalf("bytes: %v", err)
+	}
+	if !bytes.Contains(b, []byte("/Count 1")) {
+		t.Fatal("drawing before AddPage should open the first page")
+	}
+}
+
+func TestBytesDeterministic(t *testing.T) {
+	if !bytes.Equal(sampleDoc(t), sampleDoc(t)) {
+		t.Fatal("the same drawing produced different bytes")
+	}
+}
