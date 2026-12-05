@@ -834,3 +834,68 @@ func TestNfeConsultarLookupFailure(t *testing.T) {
 		t.Errorf("a failed lookup called the note rejected: out = %q, err = %v", out.String(), err)
 	}
 }
+
+// procFixture is the proc the danfe tests keep: a note of homologação with
+// a protocol SEFAZ never gave.
+const procFixture = "../../internal/danfe/testdata/proc-homolog.xml"
+
+func TestNfePDFWrites(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "out", "danfe.pdf")
+
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"pdf", "--proc", procFixture, "--out", name}, &out); err != nil {
+		t.Fatalf("nfe pdf: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), name) {
+		t.Errorf("output lacks the path %s: %q", name, out.String())
+	}
+	if data := mustRead(t, name); !bytes.HasPrefix(data, []byte("%PDF-1.4")) {
+		t.Errorf("file starts with %.20q", data)
+	}
+}
+
+// TestNfePDFDefaultOut checks that, without --out, the PDF goes beside the
+// proc, named after it.
+func TestNfePDFDefaultOut(t *testing.T) {
+	dir := t.TempDir()
+	proc := filepath.Join(dir, "4126-proc.xml")
+	if err := os.WriteFile(proc, mustRead(t, procFixture), 0o600); err != nil {
+		t.Fatalf("writing proc: %v", err)
+	}
+
+	if err := nfe(context.Background(), []string{"pdf", "--proc", proc}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("nfe pdf: %v", err)
+	}
+	if data := mustRead(t, filepath.Join(dir, "4126.pdf")); !bytes.HasPrefix(data, []byte("%PDF-1.4")) {
+		t.Errorf("file starts with %.20q", data)
+	}
+}
+
+func TestNfePDFRefuses(t *testing.T) {
+	dir := t.TempDir()
+	signed := filepath.Join(dir, "assinada.xml")
+	if err := os.WriteFile(signed, []byte(`<NFe xmlns="http://www.portalfiscal.inf.br/nfe"/>`), 0o600); err != nil {
+		t.Fatalf("writing: %v", err)
+	}
+	out := filepath.Join(dir, "danfe.pdf")
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"NoProc", []string{"pdf"}, "--proc é obrigatório"},
+		{"MissingFile", []string{"pdf", "--proc", filepath.Join(dir, "nada-proc.xml"), "--out", out}, "lendo nada-proc.xml"},
+		{"NotAProc", []string{"pdf", "--proc", signed, "--out", out}, "assinada.xml não é o -proc.xml de uma nota autorizada"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := nfe(context.Background(), tt.args, &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			if _, statErr := os.Stat(out); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Errorf("a PDF was written: %v", statErr)
+			}
+		})
+	}
+}

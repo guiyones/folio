@@ -1,0 +1,316 @@
+package danfe_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/dfe/dfetest"
+	"github.com/guiyones/folio/internal/danfe"
+)
+
+// update rewrites testdata/proc-homolog.xml:
+//
+//	go test ./internal/danfe -run TestFixture -update
+var update = flag.Bool("update", false, "rewrite testdata/proc-homolog.xml")
+
+const (
+	notaPath      = "../../docs/exemplos/nota.json"
+	notaLongaPath = "../../docs/exemplos/nota-longa.json"
+	fixturePath   = "testdata/proc-homolog.xml"
+
+	// protocol is the nProt of the fake protNFe.
+	protocol = "141260000000123"
+)
+
+var digestRE = regexp.MustCompile(`<DigestValue>([^<]+)</DigestValue>`)
+
+// buildProc builds the note of notePath, issued by docs/exemplos/emitente.json
+// in env, signs it with a throwaway certificate and wraps it in a nfeProc
+// with a protNFe SEFAZ never gave: no real proc exists yet. It returns the
+// proc and the access key.
+func buildProc(t *testing.T, notePath string, env dfe.Env) ([]byte, string) {
+	t.Helper()
+
+	var note dfe.NoteInput
+	var emitter dfe.Emitter
+	for path, v := range map[string]any{notePath: &note, "../../docs/exemplos/emitente.json": &emitter} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		if err := json.Unmarshal(data, v); err != nil {
+			t.Fatalf("Seeding error: %s: %s", path, err)
+		}
+	}
+
+	at := time.Date(2026, 12, 3, 13, 30, 0, 0, time.UTC)
+	built, err := dfe.Build(dfe.Issue{
+		Env: env, Emitter: emitter, Serie: 1, Numero: 123, CNF: 12345678, At: at, Note: note,
+		RespTec: dfe.RespTec{CNPJ: "11222333000181", Contact: "Fulano de Tal", Email: "suporte@example.com", Phone: "41999990000"},
+	})
+	if err != nil {
+		t.Fatalf("Seeding error: build: %s", err)
+	}
+
+	pfx, pass := dfetest.NewCert(t, emitter.CNPJ, at.AddDate(1, 0, 0))
+	cert, err := dfe.LoadPFX(pfx, pass)
+	if err != nil {
+		t.Fatalf("Seeding error: load pfx: %s", err)
+	}
+	signed, err := dfe.SignNFe(built, cert)
+	if err != nil {
+		t.Fatalf("Seeding error: sign: %s", err)
+	}
+
+	digest := digestRE.FindSubmatch(signed)
+	if digest == nil {
+		t.Fatalf("Seeding error: signed note without DigestValue")
+	}
+	prot := fmt.Sprintf(`<protNFe versao="4.00"><infProt><tpAmb>%d</tpAmb><verAplic>PR-v4_9_12</verAplic>`+
+		`<chNFe>%s</chNFe><dhRecbto>2026-12-03T10:30:05-03:00</dhRecbto><nProt>%s</nProt><digVal>%s</digVal>`+
+		`<cStat>100</cStat><xMotivo>Autorizado o uso da NF-e</xMotivo></infProt></protNFe>`,
+		env, built.Key, protocol, digest[1])
+
+	proc := `<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">` + string(signed) + prot + `</nfeProc>`
+	return []byte(proc), built.Key
+}
+
+// writeTemp writes b to a file the test owns and returns its path.
+func writeTemp(t *testing.T, b []byte) string {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "danfe.pdf")
+	if err := os.WriteFile(name, b, 0o600); err != nil {
+		t.Fatalf("writing pdf: %v", err)
+	}
+	return name
+}
+
+// tool runs an external checker on the PDF b and returns what it printed.
+// The checkers only exist on the development machine, so a missing one
+// skips the test.
+func tool(t *testing.T, b []byte, name string, args ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath(name); err != nil {
+		t.Skipf("%s not installed", name)
+	}
+	for i, a := range args {
+		if a == "PDF" {
+			args[i] = writeTemp(t, b)
+		}
+	}
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", name, err, out)
+	}
+	return string(out)
+}
+
+// pdfText is the text of the PDF as pdftotext reads it.
+func pdfText(t *testing.T, b []byte) string {
+	t.Helper()
+	return tool(t, b, "pdftotext", "-layout", "PDF", "-")
+}
+
+// pages is the number of pages of the PDF.
+func pages(t *testing.T, b []byte) string {
+	t.Helper()
+	return strings.TrimSpace(tool(t, b, "qpdf", "--show-npages", "PDF"))
+}
+
+// spaced writes the access key the way the DANFE prints it, in groups of 4.
+func spaced(key string) string {
+	var groups []string
+	for i := 0; i < len(key); i += 4 {
+		groups = append(groups, key[i:i+4])
+	}
+	return strings.Join(groups, " ")
+}
+
+func render(t *testing.T, proc []byte, mark danfe.Mark) []byte {
+	t.Helper()
+	b, err := danfe.Render(proc, mark)
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	return b
+}
+
+func wantText(t *testing.T, text string, subs ...string) {
+	t.Helper()
+	for _, sub := range subs {
+		if !strings.Contains(text, sub) {
+			t.Errorf("the text of the PDF does not have %q", sub)
+		}
+	}
+}
+
+// =============================================================================
+
+func TestRenderQpdf(t *testing.T) {
+	t.Parallel()
+	proc, _ := buildProc(t, notaPath, dfe.Homologation)
+
+	out := tool(t, render(t, proc, danfe.NoMark), "qpdf", "--check", "PDF")
+	if strings.Contains(out, "WARNING") {
+		t.Errorf("qpdf --check reported warnings:\n%s", out)
+	}
+}
+
+func TestRenderText(t *testing.T) {
+	t.Parallel()
+	proc, key := buildProc(t, notaPath, dfe.Homologation)
+
+	b := render(t, proc, danfe.NoMark)
+	text := pdfText(t, b)
+	wantText(t, text,
+		spaced(key), "Comercial Exemplo Ltda", protocol, "03/12/2026 10:30:05",
+		"SEM VALOR FISCAL", "48,25", "FOLHA 1/1", "000.000.123", "11.222.333/0001-81",
+		"Venda de mercadoria", "12.345.678/0001-95", "Avenida das Palmeiras, 250", "9 - Sem frete",
+		"CÓDIGO", "DESCRIÇÃO", "NCM/SH", "CSOSN", "CFOP", "UN", "QTD", "V.UNIT", "V.TOTAL", "BC ICMS", "V.ICMS", "V.IPI", "%ICMS", "%IPI",
+		"P001", "Panela de aluminio 20cm", "76151000", "5102", "2,0000", "10,0000", "20,00",
+		"Simples Nacional",
+	)
+	if strings.Contains(text, "CANCELADA") {
+		t.Error("a note that was not cancelled has the CANCELADA mark")
+	}
+	if got := pages(t, b); got != "1" {
+		t.Errorf("pages = %s, want 1", got)
+	}
+}
+
+// TestRenderProduction checks that the mark of homologação stays out of a
+// real note. The recipient's name carries the same words in homologação, so
+// only a production note tells the mark apart.
+func TestRenderProduction(t *testing.T) {
+	t.Parallel()
+	proc, _ := buildProc(t, notaPath, dfe.Production)
+
+	text := pdfText(t, render(t, proc, danfe.NoMark))
+	wantText(t, text, "Mercado Modelo Ltda")
+	if strings.Contains(text, "SEM VALOR FISCAL") {
+		t.Error("a production note has the SEM VALOR FISCAL mark")
+	}
+}
+
+func TestRenderLongNote(t *testing.T) {
+	t.Parallel()
+	proc, _ := buildProc(t, notaLongaPath, dfe.Homologation)
+
+	b := render(t, proc, danfe.NoMark)
+	if got := pages(t, b); got != "2" {
+		t.Errorf("pages = %s, want 2", got)
+	}
+
+	text := pdfText(t, b)
+	wantText(t, text, "FOLHA 1/2", "FOLHA 2/2", "1.518,75")
+	for i := 1; i <= 60; i++ {
+		wantText(t, text, fmt.Sprintf("L%03d", i))
+	}
+	// A description of 120 characters does not fit one line of its column;
+	// its last word only shows up when the lines after the first are drawn.
+	wantText(t, text, "madeira", "parede", "pacote")
+
+	// The header repeats on every sheet, the blocks of the first do not.
+	sheets := strings.Split(text, "\f")
+	if len(sheets) < 2 {
+		t.Fatalf("pdftotext gave %d sheets", len(sheets))
+	}
+	wantText(t, sheets[1], "Comercial Exemplo Ltda", "DANFE", "CHAVE DE ACESSO", "CÓDIGO")
+	for _, only := range []string{"CÁLCULO DO IMPOSTO", "DADOS ADICIONAIS", "TRANSPORTADOR", "RECEBEMOS DE"} {
+		if !strings.Contains(sheets[0], only) {
+			t.Errorf("sheet 1 does not have %q", only)
+		}
+		if strings.Contains(sheets[1], only) {
+			t.Errorf("sheet 2 repeats %q", only)
+		}
+	}
+}
+
+func TestRenderCancelled(t *testing.T) {
+	t.Parallel()
+	proc, _ := buildProc(t, notaPath, dfe.Homologation)
+
+	wantText(t, pdfText(t, render(t, proc, danfe.Cancelled)), "CANCELADA", "SEM VALOR FISCAL")
+}
+
+// TestRenderBarcodeReads draws the first sheet as an image and reads the
+// barcode back, the way the phone of whoever receives the goods does.
+func TestRenderBarcodeReads(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("zbarimg"); err != nil {
+		t.Skip("zbarimg not installed")
+	}
+	proc, key := buildProc(t, notaPath, dfe.Homologation)
+
+	prefix := filepath.Join(t.TempDir(), "sheet")
+	tool(t, render(t, proc, danfe.NoMark), "pdftoppm", "-png", "-r", "200", "-f", "1", "-l", "1", "-singlefile", "PDF", prefix)
+
+	out, err := exec.Command("zbarimg", "--quiet", prefix+".png").Output()
+	if err != nil {
+		t.Fatalf("zbarimg: %v", err)
+	}
+	if want := "CODE-128:" + key; !strings.Contains(string(out), want) {
+		t.Errorf("zbarimg read %q, want %q", out, want)
+	}
+}
+
+func TestRenderRefuses(t *testing.T) {
+	t.Parallel()
+	proc, _ := buildProc(t, notaPath, dfe.Homologation)
+
+	denied := bytes.Replace(proc, []byte("<cStat>100</cStat>"), []byte("<cStat>302</cStat>"), 1)
+	if _, err := danfe.Render(denied, danfe.NoMark); !errors.Is(err, danfe.ErrNotAuthorized) {
+		t.Errorf("denied note: err = %v, want ErrNotAuthorized", err)
+	}
+
+	for name, in := range map[string]string{
+		"Empty":     "",
+		"NotXML":    "isto não é um XML",
+		"OtherRoot": `<NFe xmlns="http://www.portalfiscal.inf.br/nfe"><infNFe Id="NFe1"/></NFe>`,
+		"NoNote":    `<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><protNFe><infProt><cStat>100</cStat></infProt></protNFe></nfeProc>`,
+	} {
+		if _, err := danfe.Render([]byte(in), danfe.NoMark); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+// TestFixture keeps testdata/proc-homolog.xml, the proc used to show the
+// DANFE without a database, drawing the same as a freshly built one. The
+// signature changes at every build (the key of the certificate is random),
+// so the file is only rewritten with -update.
+func TestFixture(t *testing.T) {
+	t.Parallel()
+	fresh, key := buildProc(t, notaPath, dfe.Homologation)
+
+	if *update {
+		if err := os.WriteFile(fixturePath, fresh, 0o644); err != nil {
+			t.Fatalf("writing fixture: %v", err)
+		}
+	}
+
+	proc, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("reading fixture (create it with -update): %v", err)
+	}
+	if !bytes.Contains(proc, []byte("<tpAmb>2</tpAmb>")) {
+		t.Error("the fixture is not of homologação")
+	}
+
+	// The PDF does not depend on the signature, so the two are equal byte
+	// for byte while the fixture is up to date with nota.json.
+	if !bytes.Equal(render(t, proc, danfe.NoMark), render(t, fresh, danfe.NoMark)) {
+		t.Errorf("the fixture of key %s is out of date; rewrite it with -update", key)
+	}
+}

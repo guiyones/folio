@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/danfe"
 )
 
 // Replaced by the tests so the wait between lot lookups does not sleep.
@@ -31,8 +32,9 @@ const (
 	nfeUsage = "uso: folio nfe <montar|emitir> --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]\n" +
 		"     folio nfe emitir --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
 		"     folio nfe consultar --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
+		"     folio nfe pdf --proc out/<chave>-proc.xml [--out out/<chave>.pdf]\n" +
 		"montar assina a nota sem enviar; emitir assina e autoriza na SEFAZ (com --xml, reenvia a nota já assinada, com a mesma chave);\n" +
-		"consultar pergunta à SEFAZ pela nota já assinada"
+		"consultar pergunta à SEFAZ pela nota já assinada; pdf desenha o DANFE da nota autorizada"
 
 	// pendingTries is how many times emitir asks for the lot result.
 	pendingTries = 5
@@ -40,13 +42,14 @@ const (
 	pendingWait = time.Second
 )
 
-// nfe builds, signs and, for emitir, authorizes a note, or asks SEFAZ about
-// one already signed (consultar).
+// nfe builds, signs and, for emitir, authorizes a note, asks SEFAZ about
+// one already signed (consultar) or draws the DANFE of an authorized one
+// (pdf).
 func nfe(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(out, nfeUsage)
 		if len(args) == 0 {
-			return errors.New("informe o subcomando: montar, emitir ou consultar")
+			return errors.New("informe o subcomando: montar, emitir, consultar ou pdf")
 		}
 		return nil
 	}
@@ -55,8 +58,10 @@ func nfe(ctx context.Context, args []string, out io.Writer) error {
 		return issue(ctx, args[0], args[1:], out)
 	case "consultar":
 		return consultar(ctx, args[1:], out)
+	case "pdf":
+		return danfePDF(args[1:], out)
 	}
-	return fmt.Errorf("subcomando %q desconhecido (use montar, emitir ou consultar)", args[0])
+	return fmt.Errorf("subcomando %q desconhecido (use montar, emitir, consultar ou pdf)", args[0])
 }
 
 // issue is montar and emitir: both build and sign the note and keep the
@@ -414,8 +419,49 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	return report(r, key, *pfxPath, *xmlPath, true, out)
 }
 
+// danfePDF draws the DANFE of the -proc.xml that emitir or consultar wrote.
+// It needs neither the certificate nor SEFAZ. Without --out the PDF goes
+// beside the proc: <chave>-proc.xml gives <chave>.pdf.
+func danfePDF(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("nfe pdf", flag.ContinueOnError)
+	flags.SetOutput(out)
+	procPath := flags.String("proc", "", "XML autorizado, out/<chave>-proc.xml (obrigatório)")
+	outPath := flags.String("out", "", "arquivo PDF a gravar (padrão: ao lado do --proc, <chave>.pdf)")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil // Parse already printed the options
+		}
+		return fmt.Errorf("nfe pdf: %w", err)
+	}
+	if *procPath == "" {
+		flags.Usage()
+		return errors.New("--proc é obrigatório")
+	}
+
+	proc, err := os.ReadFile(*procPath)
+	if err != nil {
+		return fmt.Errorf("lendo %s: %w", filepath.Base(*procPath), err)
+	}
+	pdf, err := danfe.Render(proc, danfe.NoMark)
+	if err != nil {
+		return fmt.Errorf("%s não é o -proc.xml de uma nota autorizada: %w", filepath.Base(*procPath), err)
+	}
+
+	name := *outPath
+	if name == "" {
+		base := strings.TrimSuffix(filepath.Base(*procPath), ".xml")
+		name = filepath.Join(filepath.Dir(*procPath), strings.TrimSuffix(base, "-proc")+".pdf")
+	}
+	if err := writeXML(name, pdf); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, name)
+	return nil
+}
+
 // writeXML writes data to name, creating its folder if needed. Both are
-// private to the user: a signed note carries the client's data.
+// private to the user: a signed note, and the DANFE drawn from it, carry
+// the client's data.
 func writeXML(name string, data []byte) error {
 	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

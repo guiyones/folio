@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/danfe"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/httpapi/gen"
 )
@@ -88,6 +89,36 @@ func (s *server) GetNFeXML(ctx context.Context, req gen.GetNFeXMLRequestObject) 
 	return gen.GetNFeXML200ApplicationxmlResponse{
 		Body:          bytes.NewReader(n.ProcXML),
 		ContentLength: int64(len(n.ProcXML)),
+	}, nil
+}
+
+// GetNFePDF draws the DANFE of the note from its nfeProc. Only an
+// authorized note has one, and it keeps it, stamped, after being cancelled;
+// a denied note has a nfeProc but no DANFE.
+func (s *server) GetNFePDF(ctx context.Context, req gen.GetNFePDFRequestObject) (gen.GetNFePDFResponseObject, error) {
+	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
+	if err != nil || !found {
+		return gen.GetNFePDF404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
+	}
+
+	var mark danfe.Mark
+	switch {
+	case len(n.ProcXML) > 0 && n.Status == emit.StatusAuthorized:
+		mark = danfe.NoMark
+	case len(n.ProcXML) > 0 && n.Status == emit.StatusCancelled:
+		mark = danfe.Cancelled
+	default:
+		msg := fmt.Sprintf("a nota não tem DANFE (situação %s)", n.Status)
+		return gen.GetNFePDF409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
+	}
+
+	pdf, err := danfe.Render(n.ProcXML, mark)
+	if err != nil {
+		return nil, fmt.Errorf("getnfepdf: nfeID[%s]: %w", n.ID, err)
+	}
+	return gen.GetNFePDF200ApplicationpdfResponse{
+		Body:          bytes.NewReader(pdf),
+		ContentLength: int64(len(pdf)),
 	}, nil
 }
 

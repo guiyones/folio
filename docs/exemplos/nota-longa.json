@@ -1,0 +1,392 @@
+{
+  "nat_op": "Venda de mercadoria",
+  "presence": 1,
+  "recipient": {
+    "cnpj": "12345678000195",
+    "name": "Mercado Modelo Ltda",
+    "ie": "9876543254",
+    "email": "compras@example.com",
+    "address": {
+      "street": "Avenida das Palmeiras",
+      "number": "250",
+      "complement": "Sala 2",
+      "district": "Batel",
+      "city_code": 4106902,
+      "city_name": "Curitiba",
+      "uf": "PR",
+      "cep": "80420000",
+      "phone": "4132000000"
+    }
+  },
+  "items": [
+    {
+      "code": "L001", "description": "Panela de aluminio modelo 01", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L002", "description": "Concha de inox modelo 02", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L003", "description": "Pano de prato modelo 03", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L004", "description": "Frigideira antiaderente modelo 04", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L005", "description": "Escorredor de macarrao em inox modelo 05", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L006", "description": "Toalha de mesa modelo 06", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L007", "description": "Jogo de panelas de aluminio fundido com revestimento ceramico antiaderente, tampas de vidro temperado e cabos de madeira", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "12.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L008", "description": "Concha de inox modelo 08", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "13.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L009", "description": "Pano de prato modelo 09", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "3.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L010", "description": "Frigideira antiaderente modelo 10", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L011", "description": "Escorredor de macarrao em inox modelo 11", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L012", "description": "Toalha de mesa modelo 12", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L013", "description": "Panela de aluminio modelo 13", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L014", "description": "Conjunto de utensilios de inox para cozinha com concha, escumadeira, espatula, pegador de massa e suporte de parede", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L015", "description": "Pano de prato modelo 15", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L016", "description": "Frigideira antiaderente modelo 16", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "12.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L017", "description": "Escorredor de macarrao em inox modelo 17", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "13.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L018", "description": "Toalha de mesa modelo 18", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "3.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L019", "description": "Panela de aluminio modelo 19", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L020", "description": "Concha de inox modelo 20", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L021", "description": "Kit de panos de prato em algodao cru com barrado estampado, bainha dupla reforcada e alca para pendurar, pacote com 6", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L022", "description": "Frigideira antiaderente modelo 22", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L023", "description": "Escorredor de macarrao em inox modelo 23", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L024", "description": "Toalha de mesa modelo 24", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L025", "description": "Panela de aluminio modelo 25", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "12.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L026", "description": "Concha de inox modelo 26", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "13.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L027", "description": "Pano de prato modelo 27", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "3.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L028", "description": "Jogo de panelas de aluminio fundido com revestimento ceramico antiaderente, tampas de vidro temperado e cabos de madeira", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L029", "description": "Escorredor de macarrao em inox modelo 29", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L030", "description": "Toalha de mesa modelo 30", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L031", "description": "Panela de aluminio modelo 31", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L032", "description": "Concha de inox modelo 32", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L033", "description": "Pano de prato modelo 33", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L034", "description": "Frigideira antiaderente modelo 34", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "12.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L035", "description": "Conjunto de utensilios de inox para cozinha com concha, escumadeira, espatula, pegador de massa e suporte de parede", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "13.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L036", "description": "Toalha de mesa modelo 36", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "3.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L037", "description": "Panela de aluminio modelo 37", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L038", "description": "Concha de inox modelo 38", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L039", "description": "Pano de prato modelo 39", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L040", "description": "Frigideira antiaderente modelo 40", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L041", "description": "Escorredor de macarrao em inox modelo 41", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L042", "description": "Kit de panos de prato em algodao cru com barrado estampado, bainha dupla reforcada e alca para pendurar, pacote com 6", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L043", "description": "Panela de aluminio modelo 43", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "12.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L044", "description": "Concha de inox modelo 44", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "13.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L045", "description": "Pano de prato modelo 45", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "3.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L046", "description": "Frigideira antiaderente modelo 46", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L047", "description": "Escorredor de macarrao em inox modelo 47", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L048", "description": "Toalha de mesa modelo 48", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L049", "description": "Jogo de panelas de aluminio fundido com revestimento ceramico antiaderente, tampas de vidro temperado e cabos de madeira", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L050", "description": "Concha de inox modelo 50", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L051", "description": "Pano de prato modelo 51", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L052", "description": "Frigideira antiaderente modelo 52", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "12.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L053", "description": "Escorredor de macarrao em inox modelo 53", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "13.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L054", "description": "Toalha de mesa modelo 54", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "3.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L055", "description": "Panela de aluminio modelo 55", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "4.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L056", "description": "Conjunto de utensilios de inox para cozinha com concha, escumadeira, espatula, pegador de massa e suporte de parede", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "6.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L057", "description": "Pano de prato modelo 57", "gtin": "", "ncm": "63026000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "7.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L058", "description": "Frigideira antiaderente modelo 58", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "4.0000", "unit_price": "8.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L059", "description": "Escorredor de macarrao em inox modelo 59", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "5.0000", "unit_price": "9.7500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "L060", "description": "Toalha de mesa modelo 60", "gtin": "", "ncm": "63025100", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "11.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    }
+  ],
+  "discount_cents": 0,
+  "freight_cents": 0,
+  "insurance_cents": 0,
+  "other_cents": 0,
+  "transport": { "mode": 0, "carrier_cnpj": "", "carrier_name": "Transportadora Exemplo Ltda", "volumes": 4 },
+  "payments": [
+    { "kind": "15", "description": "", "amount_cents": 151875, "term": 1 }
+  ],
+  "extra": "Documento emitido por ME ou EPP optante pelo Simples Nacional. Nao gera direito a credito fiscal de IPI. Pedido de reposicao de estoque com 60 itens, entregue em 4 volumes."
+}

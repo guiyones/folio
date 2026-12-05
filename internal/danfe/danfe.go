@@ -1,0 +1,709 @@
+// Package danfe draws the DANFE, the printed companion of an NF-e, as a PDF:
+// A4 portrait, with the blocks in the order of the MOC (Anexo II) and the
+// access key as a CODE-128C barcode.
+package danfe
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/guiyones/folio/internal/platform/pdf"
+)
+
+// Mark is what is stamped over the products of the DANFE besides the mark
+// of homologação, which comes from the note itself.
+type Mark int
+
+// Set of marks.
+const (
+	NoMark Mark = iota
+	Cancelled
+)
+
+// Page geometry, in points. The origin is the top left corner.
+const (
+	mm     = 72 / 25.4
+	margin = 5 * mm
+	left   = margin
+	right  = pdf.A4W - margin
+	width  = right - left
+	bottom = pdf.A4H - margin
+)
+
+// Line widths.
+const (
+	stroke = 0.5
+	hair   = 0.2
+)
+
+// Heights of the pieces every block is made of.
+const (
+	fieldH = 20.0 // a box with a label and a value
+	titleH = 9.0  // the name of a block, above its boxes
+)
+
+// Heights of the blocks. The ones above the products add up to where the
+// table starts, which the split of the items in sheets needs before
+// anything is drawn.
+const (
+	stubH    = 2*fieldH + 10 // the canhoto and the tear line under it
+	headerH  = 92.0
+	natureH  = 2 * fieldH // natureza/protocolo and IE/CNPJ
+	destH    = titleH + 3*fieldH
+	taxH     = titleH + 2*fieldH
+	carrierH = titleH + 3*fieldH
+
+	extraMinH = titleH + 70.0  // dados adicionais with little text
+	extraMaxH = titleH + 300.0 // and with the most text it shows
+
+	firstTableTop = margin + stubH + headerH + natureH + destH + taxH + carrierH + titleH
+	nextTableTop  = margin + headerH + titleH
+)
+
+// Text sizes.
+const (
+	labelSize = 5.0
+	valueSize = 8.0
+	minSize   = 5.5 // a value that does not fit shrinks down to this
+	itemSize  = 6.0
+	itemLine  = 7.0 // distance between the lines of one item
+	itemPad   = 3.0
+	tableHead = 11.0
+	extraSize = 6.5
+	extraLine = 7.5
+	markSize  = 44.0
+	markGray  = 0.85
+)
+
+// Widths of the columns of the header.
+const (
+	emitterW = 230.0
+	danfeW   = 100.0
+	stubNFeW = 110.0
+)
+
+// module is the width of the narrowest bar of the barcode: 0.72 pt is
+// 0.254 mm, the smallest the MOC accepts. The 277 modules of a key take
+// 199 pt and leave more than the 10 modules of quiet zone on each side.
+const (
+	module = 0.72
+	barH   = 28.0
+)
+
+const (
+	markHomologation = "SEM VALOR FISCAL"
+	markCancelled    = "CANCELADA"
+)
+
+type align int
+
+const (
+	alignLeft align = iota
+	alignCenter
+	alignRight
+)
+
+// column is one column of the products table. The one with width 0 takes
+// what the others leave.
+type column struct {
+	title string
+	w     float64
+	align align
+}
+
+var columns = [...]column{
+	{"CÓDIGO", 44, alignLeft},
+	{"DESCRIÇÃO", 0, alignLeft},
+	{"NCM/SH", 34, alignCenter},
+	{"CSOSN", 24, alignCenter},
+	{"CFOP", 22, alignCenter},
+	{"UN", 22, alignCenter},
+	{"QTD", 36, alignRight},
+	{"V.UNIT", 40, alignRight},
+	{"V.TOTAL", 40, alignRight},
+	{"BC ICMS", 36, alignRight},
+	{"V.ICMS", 32, alignRight},
+	{"V.IPI", 28, alignRight},
+	{"%ICMS", 24, alignRight},
+	{"%IPI", 22, alignRight},
+}
+
+// Columns whose text breaks in lines instead of shrinking.
+const (
+	colCode = 0
+	colDesc = 1
+)
+
+// itemRow is one item ready to draw: the lines of each column and the
+// height they take.
+type itemRow struct {
+	cells [len(columns)][]string
+	h     float64
+}
+
+// renderer draws one DANFE.
+type renderer struct {
+	doc   *pdf.Doc
+	n     note
+	bars  []bool
+	marks []string
+	colW  [len(columns)]float64
+}
+
+// Render draws the DANFE of the nfeProc of an authorized note and returns
+// the PDF. A note of homologação gets the mark SEM VALOR FISCAL, and
+// Cancelled adds CANCELADA. A proc that is not of an authorized note
+// returns ErrNotAuthorized.
+func Render(proc []byte, mark Mark) ([]byte, error) {
+	n, err := parse(proc)
+	if err != nil {
+		return nil, fmt.Errorf("danfe: %w", err)
+	}
+	bars, err := Code128C(n.key)
+	if err != nil {
+		return nil, fmt.Errorf("danfe: %w", err)
+	}
+
+	r := renderer{doc: pdf.New(), n: n, bars: bars}
+	if mark == Cancelled {
+		r.marks = append(r.marks, markCancelled)
+	}
+	if n.Ide.TpAmb == homologation {
+		r.marks = append(r.marks, markHomologation)
+	}
+
+	flex := width
+	for _, c := range columns {
+		flex -= c.w
+	}
+	for i, c := range columns {
+		r.colW[i] = c.w
+		if c.w == 0 {
+			r.colW[i] = flex
+		}
+	}
+
+	// The sheets are split before anything is drawn, because every header
+	// prints the total of sheets.
+	extraCpl, extraFisco, extraH := r.extra()
+	sheets := split(r.rows(), bottom-extraH-firstTableTop-tableHead, bottom-nextTableTop-tableHead)
+
+	for i, rows := range sheets {
+		r.doc.AddPage()
+
+		y := margin
+		if i == 0 {
+			y = r.stub(y)
+		}
+		y = r.header(y, i+1, len(sheets))
+
+		tableBottom := bottom
+		if i == 0 {
+			y = r.nature(y)
+			y = r.recipient(y)
+			y = r.taxes(y)
+			y = r.carrier(y)
+
+			tableBottom = bottom - extraH
+			r.extraBlock(tableBottom, extraH, extraCpl, extraFisco)
+		}
+		r.table(y, tableBottom, rows)
+	}
+
+	out, err := r.doc.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("danfe: %w", err)
+	}
+	return out, nil
+}
+
+// split spreads the items over the sheets: first is the height the table
+// has for items on the first sheet and next on the others. There is always
+// a first sheet, even when no item fits it. An item taller than a whole
+// sheet goes alone on one, so the split always ends.
+func split(rows []itemRow, first, next float64) [][]itemRow {
+	sheets := [][]itemRow{nil}
+	room := first
+
+	for _, row := range rows {
+		last := len(sheets) - 1
+		if row.h > room && (last == 0 || len(sheets[last]) > 0) {
+			sheets = append(sheets, nil)
+			last++
+			room = next
+		}
+		sheets[last] = append(sheets[last], row)
+		room -= row.h
+	}
+
+	return sheets
+}
+
+// =============================================================================
+// Blocks, in the order they appear. Each takes the y of its top and returns
+// the y where the next one starts.
+
+// stub draws the canhoto, the receipt the carrier brings back signed, and
+// the line where it is torn off.
+func (r *renderer) stub(y float64) float64 {
+	boxW := width - stubNFeW
+
+	r.doc.Rect(left, y, boxW, fieldH, stroke)
+	received := "RECEBEMOS DE " + strings.ToUpper(r.n.Emit.XNome) +
+		" OS PRODUTOS E/OU SERVIÇOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO"
+	for i, line := range firstLines(pdf.Wrap(pdf.Helvetica, 6, received, boxW-6), 2) {
+		r.doc.Text(left+3, y+8+7*float64(i), pdf.Helvetica, 6, line)
+	}
+	r.row(left, y+fieldH, boxW,
+		cell{w: 110, label: "DATA DE RECEBIMENTO"},
+		cell{label: "IDENTIFICAÇÃO E ASSINATURA DO RECEBEDOR"},
+	)
+
+	x := left + boxW
+	r.doc.Rect(x, y, stubNFeW, 2*fieldH, stroke)
+	r.text(x, y+13, stubNFeW, pdf.HelveticaBold, 10, "NF-e", alignCenter)
+	r.text(x, y+25, stubNFeW, pdf.HelveticaBold, 8, "Nº "+noteNumber(r.n.Ide.NNF), alignCenter)
+	r.text(x, y+35, stubNFeW, pdf.HelveticaBold, 8, "SÉRIE "+series(r.n.Ide.Serie), alignCenter)
+
+	// The writer has no dashed line: the tear line is made of short ones.
+	const dash, gap = 3.0, 2.0
+	tear := y + 2*fieldH + 5
+	for x := left; x < right; x += dash + gap {
+		r.doc.Line(x, tear, min(x+dash, right), tear, hair)
+	}
+
+	return y + stubH
+}
+
+// header draws the block every sheet starts with: the emitter, the DANFE
+// box with the number and the sheet count, and the barcode with the key.
+func (r *renderer) header(y float64, sheet, sheets int) float64 {
+	n := r.n
+
+	// Emitter.
+	r.doc.Rect(left, y, emitterW, headerH, stroke)
+	r.text(left, y+7, emitterW, pdf.Helvetica, labelSize, "IDENTIFICAÇÃO DO EMITENTE", alignCenter)
+	ty := y + 24
+	for _, line := range firstLines(pdf.Wrap(pdf.HelveticaBold, 10, n.Emit.XNome, emitterW-10), 2) {
+		r.text(left, ty, emitterW, pdf.HelveticaBold, 10, line, alignCenter)
+		ty += 11
+	}
+	ty += 3
+	a := n.Emit.Ender
+	lines := []string{
+		join(" - ", a.street(), a.XBairro),
+		join(" - ", a.XMun, a.UF, prefixed("CEP ", cep(a.CEP))),
+		prefixed("Fone: ", phone(a.Fone)),
+	}
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		r.fit(left+4, ty, emitterW-8, pdf.Helvetica, 7, line, alignCenter)
+		ty += 8.5
+	}
+
+	// DANFE box.
+	x := left + emitterW
+	r.doc.Rect(x, y, danfeW, headerH, stroke)
+	r.text(x, y+15, danfeW, pdf.HelveticaBold, 13, "DANFE", alignCenter)
+	r.text(x, y+24, danfeW, pdf.Helvetica, 6, "Documento Auxiliar da", alignCenter)
+	r.text(x, y+31, danfeW, pdf.Helvetica, 6, "Nota Fiscal Eletrônica", alignCenter)
+	r.doc.Text(x+10, y+44, pdf.Helvetica, 6.5, "0 - ENTRADA")
+	r.doc.Text(x+10, y+53, pdf.Helvetica, 6.5, "1 - SAÍDA")
+	r.doc.Rect(x+70, y+38, 16, 18, stroke)
+	r.text(x+70, y+51, 16, pdf.HelveticaBold, 11, n.Ide.TpNF, alignCenter)
+	r.text(x, y+67, danfeW, pdf.HelveticaBold, 8.5, "Nº "+noteNumber(n.Ide.NNF), alignCenter)
+	r.text(x, y+77, danfeW, pdf.HelveticaBold, 8.5, "SÉRIE "+series(n.Ide.Serie), alignCenter)
+	r.text(x, y+87, danfeW, pdf.HelveticaBold, 8, fmt.Sprintf("FOLHA %d/%d", sheet, sheets), alignCenter)
+
+	// Barcode, key and where to check the note.
+	x += danfeW
+	w := right - x
+	const barcodeH = 40.0
+	r.doc.Rect(x, y, w, barcodeH, stroke)
+	r.barcode(x+(w-module*float64(len(r.bars)))/2, y+(barcodeH-barH)/2)
+
+	r.row(x, y+barcodeH, w, cell{label: "CHAVE DE ACESSO", value: spacedKey(n.key), align: alignCenter, bold: true})
+
+	iy := y + barcodeH + fieldH
+	r.doc.Rect(x, iy, w, headerH-barcodeH-fieldH, stroke)
+	r.text(x, iy+13, w, pdf.Helvetica, 7, "Consulta de autenticidade no portal nacional da NF-e", alignCenter)
+	r.text(x, iy+22, w, pdf.Helvetica, 7, "www.nfe.fazenda.gov.br/portal ou no site da Sefaz Autorizadora", alignCenter)
+
+	return y + headerH
+}
+
+// barcode draws the bars of the access key with their left top corner at
+// x, y. Neighbouring modules are drawn as one rectangle, so no seam shows
+// between them.
+func (r *renderer) barcode(x, y float64) {
+	// Fills use the current gray, and a reader needs the bars black.
+	r.doc.Gray(0)
+
+	for i := 0; i < len(r.bars); {
+		if !r.bars[i] {
+			i++
+			continue
+		}
+		start := i
+		for i < len(r.bars) && r.bars[i] {
+			i++
+		}
+		r.doc.FillRect(x+module*float64(start), y, module*float64(i-start), barH)
+	}
+}
+
+// nature draws the two rows under the header: what the operation is and
+// its protocol, then the state registrations and the CNPJ of the emitter.
+func (r *renderer) nature(y float64) float64 {
+	n := r.n
+
+	y = r.row(left, y, width,
+		cell{w: emitterW + danfeW, label: "NATUREZA DA OPERAÇÃO", value: n.Ide.NatOp},
+		cell{label: "PROTOCOLO DE AUTORIZAÇÃO DE USO", value: join(" - ", n.protocol, n.received), align: alignCenter},
+	)
+	return r.row(left, y, width,
+		cell{w: 190, label: "INSCRIÇÃO ESTADUAL", value: n.Emit.IE},
+		cell{w: 190, label: "INSCRIÇÃO ESTADUAL DO SUBST. TRIBUTÁRIO", value: n.Emit.IEST},
+		cell{label: "CNPJ", value: n.Emit.taxID()},
+	)
+}
+
+func (r *renderer) recipient(y float64) float64 {
+	n := r.n
+	d, a := n.Dest, n.Dest.Ender
+
+	y = r.title(y, "DESTINATÁRIO / REMETENTE")
+	y = r.row(left, y, width,
+		cell{label: "NOME / RAZÃO SOCIAL", value: d.XNome},
+		cell{w: 120, label: "CNPJ / CPF", value: d.taxID()},
+		cell{w: 80, label: "DATA DA EMISSÃO", value: date(n.Ide.DhEmi), align: alignCenter},
+	)
+	y = r.row(left, y, width,
+		cell{label: "ENDEREÇO", value: a.street()},
+		cell{w: 140, label: "BAIRRO / DISTRITO", value: a.XBairro},
+		cell{w: 70, label: "CEP", value: cep(a.CEP)},
+		cell{w: 80, label: "DATA DA SAÍDA / ENTRADA", value: date(n.Ide.DhSaiEnt), align: alignCenter},
+	)
+	return r.row(left, y, width,
+		cell{label: "MUNICÍPIO", value: a.XMun},
+		cell{w: 26, label: "UF", value: a.UF, align: alignCenter},
+		cell{w: 100, label: "FONE / FAX", value: phone(a.Fone)},
+		cell{w: 120, label: "INSCRIÇÃO ESTADUAL", value: d.IE},
+		cell{w: 80, label: "HORA DA SAÍDA / ENTRADA", value: hour(n.Ide.DhSaiEnt), align: alignCenter},
+	)
+}
+
+func (r *renderer) taxes(y float64) float64 {
+	t := r.n.Total
+	money := func(w float64, label, value string) cell {
+		return cell{w: w, label: label, value: orZero(value), align: alignRight}
+	}
+
+	y = r.title(y, "CÁLCULO DO IMPOSTO")
+	w := width / 5
+	y = r.row(left, y, width,
+		money(w, "BASE DE CÁLCULO DO ICMS", t.VBC),
+		money(w, "VALOR DO ICMS", t.VICMS),
+		money(w, "BASE DE CÁLCULO DO ICMS S.T.", t.VBCST),
+		money(w, "VALOR DO ICMS SUBSTITUIÇÃO", t.VST),
+		money(0, "VALOR TOTAL DOS PRODUTOS", t.VProd),
+	)
+	w = width / 6
+	total := money(0, "VALOR TOTAL DA NOTA", t.VNF)
+	total.bold = true
+	return r.row(left, y, width,
+		money(w, "VALOR DO FRETE", t.VFrete),
+		money(w, "VALOR DO SEGURO", t.VSeg),
+		money(w, "DESCONTO", t.VDesc),
+		money(w, "OUTRAS DESPESAS", t.VOutro),
+		money(w, "VALOR TOTAL DO IPI", t.VIPI),
+		total,
+	)
+}
+
+// carrier draws who carries the goods and the volumes. A note with more
+// than one group of volumes shows the first.
+func (r *renderer) carrier(y float64) float64 {
+	t := r.n.Transp
+	c, v := t.Carrier, t.Vehicle
+
+	var qty, kind, brand, numbers, gross, net string
+	if len(t.Vol) > 0 {
+		vol := t.Vol[0]
+		qty, kind, brand, numbers = vol.QVol, vol.Esp, vol.Marca, vol.NVol
+		gross, net = number(vol.PesoB), number(vol.PesoL)
+	}
+
+	y = r.title(y, "TRANSPORTADOR / VOLUMES TRANSPORTADOS")
+	y = r.row(left, y, width,
+		cell{label: "NOME / RAZÃO SOCIAL", value: c.XNome},
+		cell{w: 110, label: "FRETE POR CONTA", value: freight(t.ModFrete)},
+		cell{w: 60, label: "CÓDIGO ANTT", value: v.RNTC},
+		cell{w: 60, label: "PLACA DO VEÍCULO", value: v.Placa, align: alignCenter},
+		cell{w: 26, label: "UF", value: v.UF, align: alignCenter},
+		cell{w: 100, label: "CNPJ / CPF", value: c.taxID()},
+	)
+	y = r.row(left, y, width,
+		cell{label: "ENDEREÇO", value: c.XEnder},
+		cell{w: 150, label: "MUNICÍPIO", value: c.XMun},
+		cell{w: 26, label: "UF", value: c.UF, align: alignCenter},
+		cell{w: 100, label: "INSCRIÇÃO ESTADUAL", value: c.IE},
+	)
+	return r.row(left, y, width,
+		cell{w: 60, label: "QUANTIDADE", value: qty, align: alignRight},
+		cell{w: 100, label: "ESPÉCIE", value: kind},
+		cell{w: 100, label: "MARCA", value: brand},
+		cell{label: "NUMERAÇÃO", value: numbers},
+		cell{w: 90, label: "PESO BRUTO", value: gross, align: alignRight},
+		cell{w: 90, label: "PESO LÍQUIDO", value: net, align: alignRight},
+	)
+}
+
+// rows prepares the items: the code and the description break in lines
+// inside their columns, and the row grows with them.
+func (r *renderer) rows() []itemRow {
+	rows := make([]itemRow, len(r.n.Det))
+
+	for i, d := range r.n.Det {
+		p := d.Prod
+
+		// The situation is printed as the layout builds it: the origin of
+		// the goods, then the CSOSN (or the CST of the normal regime).
+		var situation, vBC, vICMS, pICMS string
+		if g := d.Imposto.ICMS.Groups; len(g) > 0 {
+			situation = g[0].Orig + g[0].CSOSN + g[0].CST
+			vBC, vICMS, pICMS = g[0].VBC, g[0].VICMS, g[0].PICMS
+		}
+
+		values := [len(columns)]string{
+			p.CProd, p.XProd, p.NCM, situation, p.CFOP, p.UCom,
+			number(p.QCom), number(p.VUnCom), number(p.VProd),
+			orZero(vBC), orZero(vICMS), orZero(d.Imposto.IPI.VIPI), orZero(pICMS), orZero(d.Imposto.IPI.PIPI),
+		}
+
+		lines := 1
+		for c, v := range values {
+			rows[i].cells[c] = []string{v}
+			if c == colCode || c == colDesc {
+				rows[i].cells[c] = pdf.Wrap(pdf.Helvetica, itemSize, v, r.colW[c]-4)
+			}
+			lines = max(lines, len(rows[i].cells[c]))
+		}
+		rows[i].h = float64(lines)*itemLine + itemPad
+	}
+
+	return rows
+}
+
+// table draws the products block of one sheet between top and bottom: the
+// title, the column headers and the items that were split to this sheet.
+func (r *renderer) table(top, bottom float64, rows []itemRow) {
+	y := r.title(top, "DADOS DOS PRODUTOS / SERVIÇOS")
+	h := bottom - y
+
+	// The marks go first, so the text of the items is drawn over them.
+	r.mark(y+tableHead, h-tableHead)
+
+	r.doc.Rect(left, y, width, h, stroke)
+	r.doc.Line(left, y+tableHead, right, y+tableHead, stroke)
+
+	x := left
+	for i, c := range columns {
+		if i > 0 {
+			r.doc.Line(x, y, x, bottom, stroke)
+		}
+		r.text(x, y+7.5, r.colW[i], pdf.HelveticaBold, labelSize, c.title, alignCenter)
+		x += r.colW[i]
+	}
+
+	y += tableHead
+	for i, row := range rows {
+		if i > 0 {
+			r.doc.Line(left, y, right, y, hair)
+		}
+
+		x := left
+		for c, lines := range row.cells {
+			for l, line := range lines {
+				r.fit(x+2, y+itemLine+0.5+itemLine*float64(l), r.colW[c]-4, pdf.Helvetica, itemSize, line, columns[c].align)
+			}
+			x += r.colW[c]
+		}
+		y += row.h
+	}
+}
+
+// mark stamps the marks of the note in light gray, in the middle of the
+// area that starts at y and is h tall. The writer has no rotated text, so
+// they go straight instead of on the diagonal.
+func (r *renderer) mark(y, h float64) {
+	if len(r.marks) == 0 || h <= 0 {
+		return
+	}
+
+	// The marks shrink to fit an area left short by long dados adicionais.
+	size := min(markSize, h/(1.4*float64(len(r.marks))))
+	lineH := 1.4 * size
+	first := y + (h-lineH*float64(len(r.marks)))/2 + size
+
+	r.doc.Gray(markGray)
+	for i, m := range r.marks {
+		r.text(left, first+lineH*float64(i), width, pdf.HelveticaBold, size, m, alignCenter)
+	}
+	r.doc.Gray(0)
+}
+
+// extra breaks the dados adicionais in lines and returns them with the
+// height of the block, which grows with the text up to extraMaxH. Text
+// past that is cut, with a note that the XML has the rest.
+func (r *renderer) extra() (cpl, fisco []string, h float64) {
+	cplW, fiscoW := extraWidths()
+	cpl = pdf.Wrap(pdf.Helvetica, extraSize, r.n.InfAdic.InfCpl, cplW-6)
+	fisco = pdf.Wrap(pdf.Helvetica, extraSize, r.n.InfAdic.InfAdFisco, fiscoW-6)
+
+	const labelH = 12.0
+	maxLines := int(math.Floor((extraMaxH - titleH - labelH) / extraLine))
+	cpl, fisco = cut(cpl, maxLines), cut(fisco, maxLines)
+
+	h = titleH + labelH + float64(max(len(cpl), len(fisco)))*extraLine
+	return cpl, fisco, max(h, extraMinH)
+}
+
+// cut keeps at most n lines; the last one kept then says there is more.
+func cut(lines []string, n int) []string {
+	if len(lines) <= n {
+		return lines
+	}
+	return append(lines[:n-1:n-1], "(continua no XML da nota)")
+}
+
+// extraWidths are the widths of the two boxes of the dados adicionais.
+func extraWidths() (cpl, fisco float64) {
+	cpl = width * 0.65
+	return cpl, width - cpl
+}
+
+// extraBlock draws the dados adicionais, which end at the bottom margin of
+// the first sheet.
+func (r *renderer) extraBlock(y, h float64, cpl, fisco []string) {
+	y = r.title(y, "DADOS ADICIONAIS")
+	h -= titleH
+
+	cplW, fiscoW := extraWidths()
+	for _, box := range []struct {
+		x, w  float64
+		label string
+		lines []string
+	}{
+		{left, cplW, "INFORMAÇÕES COMPLEMENTARES", cpl},
+		{left + cplW, fiscoW, "RESERVADO AO FISCO", fisco},
+	} {
+		r.doc.Rect(box.x, y, box.w, h, stroke)
+		r.doc.Text(box.x+1.5, y+6, pdf.Helvetica, labelSize, box.label)
+		for i, line := range box.lines {
+			r.doc.Text(box.x+3, y+16+extraLine*float64(i), pdf.Helvetica, extraSize, line)
+		}
+	}
+}
+
+// =============================================================================
+// Pieces the blocks are made of.
+
+// cell is one box of a row: a small label on top and the value under it.
+// The cell with width 0 takes what the others leave of the row.
+type cell struct {
+	w     float64
+	label string
+	value string
+	align align
+	bold  bool
+}
+
+// row draws the cells side by side from x, y, filling the width w, and
+// returns the y under them.
+func (r *renderer) row(x, y, w float64, cells ...cell) float64 {
+	flex := w
+	for _, c := range cells {
+		flex -= c.w
+	}
+
+	for _, c := range cells {
+		cw := c.w
+		if cw == 0 {
+			cw = flex
+		}
+		font := pdf.Helvetica
+		if c.bold {
+			font = pdf.HelveticaBold
+		}
+
+		r.doc.Rect(x, y, cw, fieldH, stroke)
+		r.doc.Text(x+1.5, y+6, pdf.Helvetica, labelSize, c.label)
+		r.fit(x+3, y+fieldH-4, cw-6, font, valueSize, c.value, c.align)
+		x += cw
+	}
+
+	return y + fieldH
+}
+
+// title writes the name of a block and returns the y of its boxes.
+func (r *renderer) title(y float64, s string) float64 {
+	r.doc.Text(left, y+titleH-2.5, pdf.HelveticaBold, 6, s)
+	return y + titleH
+}
+
+// text draws s on the baseline y, aligned inside the width w that starts
+// at x.
+func (r *renderer) text(x, y, w float64, f pdf.Font, size float64, s string, a align) {
+	switch a {
+	case alignCenter:
+		x += (w - pdf.TextWidth(f, size, s)) / 2
+	case alignRight:
+		x += w - pdf.TextWidth(f, size, s)
+	}
+	r.doc.Text(x, y, f, size, s)
+}
+
+// fit is text for a value that may not fit in w: it shrinks down to
+// minSize and, if that is not enough, loses its end.
+func (r *renderer) fit(x, y, w float64, f pdf.Font, size float64, s string, a align) {
+	if s == "" {
+		return
+	}
+	for size > minSize && pdf.TextWidth(f, size, s) > w {
+		size = max(size-0.5, minSize)
+	}
+	for s != "" && pdf.TextWidth(f, size, s) > w {
+		_, last := utf8.DecodeLastRuneInString(s)
+		s = s[:len(s)-last]
+	}
+	r.text(x, y, w, f, size, s, a)
+}
+
+// firstLines keeps at most n lines.
+func firstLines(lines []string, n int) []string {
+	return lines[:min(n, len(lines))]
+}
+
+// join joins the parts that are not empty with sep.
+func join(sep string, parts ...string) string {
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, sep)
+}
+
+// prefixed puts prefix before s, unless s is empty.
+func prefixed(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+	return prefix + s
+}

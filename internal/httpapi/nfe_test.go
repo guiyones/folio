@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -276,6 +277,7 @@ func TestNFeOtherClient404(t *testing.T) {
 	for _, path := range []string{
 		nfePath(cadim.account, "/"+n.ID),
 		nfePath(cadim.account, "/"+n.ID+"/xml"),
+		nfePath(cadim.account, "/"+n.ID+"/pdf"),
 		nfePath(cadim.account, ""),
 		nfePath(beep.account, "/"+n.ID),
 	} {
@@ -380,5 +382,86 @@ func TestExampleJSONSameAsDfe(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("toNote =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// authorize takes the queued note of tn through the worker's steps, as
+// authorized with the given proc.
+func (a *api) authorize(proc []byte) {
+	a.t.Helper()
+	ctx := context.Background()
+	c, ok, err := a.emit.Claim(ctx, a.now.Add(time.Minute), emit.Lease)
+	if err != nil || !ok {
+		a.t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
+	}
+	res := emit.Result{Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e", Protocol: "141260000000123",
+		ProcXML: proc, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
+		a.t.Fatalf("Seeding error: %s", err)
+	}
+}
+
+func TestGetNFePDF(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.withEmitter(tn.account)
+	n := a.queued(tn, "pedido-1")
+	pdfPath := nfePath(tn.account, "/"+n.ID+"/pdf")
+
+	r := a.get(pdfPath, tn.key)
+	if r.status != http.StatusConflict {
+		t.Errorf("queued: status = %d %s", r.status, r.body)
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	r.json(t, &e)
+	if want := "a nota não tem DANFE (situação na_fila)"; e.Error != want {
+		t.Errorf("queued: error = %q, want %q", e.Error, want)
+	}
+
+	// The proc the danfe tests keep: a note of homologação with a protocol
+	// SEFAZ never gave.
+	proc, err := os.ReadFile("../danfe/testdata/proc-homolog.xml")
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	a.authorize(proc)
+
+	r = a.get(pdfPath, tn.key)
+	if r.status != http.StatusOK || r.header.Get("Content-Type") != "application/pdf" {
+		t.Fatalf("authorized: status = %d %q %s", r.status, r.header.Get("Content-Type"), r.body)
+	}
+	if !bytes.HasPrefix(r.body, []byte("%PDF-1.4")) || !bytes.HasSuffix(r.body, []byte("%%EOF\n")) {
+		t.Errorf("authorized: the body is not a PDF: %.20q", r.body)
+	}
+	if got := r.header.Get("Content-Length"); got != strconv.Itoa(len(r.body)) {
+		t.Errorf("authorized: Content-Length = %q, body has %d bytes", got, len(r.body))
+	}
+
+	authorized := r.body
+
+	// A cancelled note keeps its DANFE, stamped; a denied one has a proc but
+	// no DANFE. No route leaves a note in these situations yet.
+	setStatus := func(st emit.Status) {
+		t.Helper()
+		if _, err := a.db.Exec(`UPDATE emit_nfes SET status = $1 WHERE id = $2`, string(st), n.ID); err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+	}
+
+	setStatus(emit.StatusCancelled)
+	r = a.get(pdfPath, tn.key)
+	if r.status != http.StatusOK || !bytes.HasPrefix(r.body, []byte("%PDF-1.4")) {
+		t.Errorf("cancelled: status = %d %.20q", r.status, r.body)
+	}
+	if bytes.Equal(r.body, authorized) {
+		t.Error("cancelled: the DANFE is the same as the authorized one, without the mark")
+	}
+
+	setStatus(emit.StatusDenied)
+	if r := a.get(pdfPath, tn.key); r.status != http.StatusConflict {
+		t.Errorf("denied: status = %d %s", r.status, r.body)
 	}
 }
