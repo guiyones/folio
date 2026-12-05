@@ -109,7 +109,7 @@ Preparação, uma vez só. `FOLIO_DB_URL`, `FOLIO_CERT_KEY` e os quatro `FOLIO_R
    ```sh
    go run ./cmd/folio admin cert-upload --account <conta> --pfx <seu .pfx>
    ```
-5. Grave o emitente e a numeração. `--proximo` é o número da próxima NF-e da série; em homologação, use um número depois do último que você já emitiu com `nfe emitir`:
+5. Grave o emitente e a numeração. O `emitente.json` sai de `go run ./cmd/folio sefaz cadastro --pfx <seu .pfx> --emitente emitente.json` (veja "Status e cadastro na SEFAZ"). `--proximo` é o número da próxima NF-e da série; em homologação, use um número depois do último que você já emitiu com `nfe emitir`:
    ```sh
    go run ./cmd/folio admin emitente --account <conta> --emitente emitente.json --serie 1 --proximo <N>
    ```
