@@ -11,3 +11,26 @@ func FitValue(size float64, s string, w float64, lines int, linesSize float64) (
 	v := fitValue(pdf.Helvetica, size, s, w, lines, linesSize)
 	return v.size, v.lines
 }
+
+// ItemCells returns the lines of every column of every item of the proc,
+// as the products table breaks them.
+func ItemCells(proc []byte) ([][][]string, error) {
+	n, err := parse(proc)
+	if err != nil {
+		return nil, err
+	}
+	r, err := newRenderer(n, NoMark)
+	if err != nil {
+		return nil, err
+	}
+
+	var items [][][]string
+	for _, row := range r.rows() {
+		var cells [][]string
+		for _, c := range row.cells {
+			cells = append(cells, c.lines)
+		}
+		items = append(items, cells)
+	}
+	return items, nil
+}

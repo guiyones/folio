@@ -109,7 +109,8 @@ const (
 )
 
 // column is one column of the products table. The one with width 0 takes
-// what the others leave.
+// what the others leave. The code is wide enough for the 14 digits of a
+// barcode number in one line.
 type column struct {
 	title string
 	w     float64
@@ -117,7 +118,7 @@ type column struct {
 }
 
 var columns = [...]column{
-	{"CÓDIGO", 44, alignLeft},
+	{"CÓDIGO", 52, alignLeft},
 	{"DESCRIÇÃO", 0, alignLeft},
 	{"NCM/SH", 34, alignCenter},
 	{"CSOSN", 24, alignCenter},
@@ -164,24 +165,10 @@ func Render(proc []byte, mark Mark) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("danfe: %w", err)
 	}
-	bars, err := barcode.Code128C(n.key)
+	r, err := newRenderer(n, mark)
 	if err != nil {
 		return nil, fmt.Errorf("danfe: %w", err)
 	}
-
-	r := renderer{doc: pdf.New(), n: n, bars: bars}
-	if mark == Cancelled {
-		r.marks = append(r.marks, markCancelled)
-	}
-	if n.Ide.TpAmb == homologation {
-		r.marks = append(r.marks, markHomologation)
-	}
-
-	var colW [len(columns)]float64
-	for i, c := range columns {
-		colW[i] = c.w
-	}
-	copy(r.colW[:], flexWidths(width, colW[:]...))
 
 	// The sheets are split before anything is drawn, because every header
 	// prints the total of sheets.
@@ -215,6 +202,31 @@ func Render(proc []byte, mark Mark) ([]byte, error) {
 		return nil, fmt.Errorf("danfe: %w", err)
 	}
 	return out, nil
+}
+
+// newRenderer prepares what does not depend on the sheet: the bars of the
+// key, the marks and the widths of the columns.
+func newRenderer(n note, mark Mark) (renderer, error) {
+	bars, err := barcode.Code128C(n.key)
+	if err != nil {
+		return renderer{}, err
+	}
+
+	r := renderer{doc: pdf.New(), n: n, bars: bars}
+	if mark == Cancelled {
+		r.marks = append(r.marks, markCancelled)
+	}
+	if n.Ide.TpAmb == homologation {
+		r.marks = append(r.marks, markHomologation)
+	}
+
+	var colW [len(columns)]float64
+	for i, c := range columns {
+		colW[i] = c.w
+	}
+	copy(r.colW[:], flexWidths(width, colW[:]...))
+
+	return r, nil
 }
 
 // split spreads the items over the sheets: first is the height the table

@@ -298,6 +298,27 @@ func TestRenderExtremes(t *testing.T) {
 	}
 }
 
+// TestCodeOneLine checks that a barcode number used as the code of the
+// product, 13 or 14 digits, stays in one line of its column.
+func TestCodeOneLine(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []string{"7891234567895", "17891234567892"} {
+		proc := fixture(t, "<cProd>P001</cProd>", "<cProd>"+code+"</cProd>")
+
+		items, err := danfe.ItemCells(proc)
+		if err != nil {
+			t.Fatalf("ItemCells: %v", err)
+		}
+		if got := items[0][0]; len(got) != 1 || got[0] != code {
+			t.Errorf("the code %s breaks in %q", code, got)
+		}
+		if desc := items[0][1]; len(desc) != 1 {
+			t.Errorf("the description next to %s breaks in %q", code, desc)
+		}
+	}
+}
+
 func TestRenderCancelled(t *testing.T) {
 	t.Parallel()
 	proc, _ := buildProc(t, notaPath, dfe.Homologation)
