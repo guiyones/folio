@@ -145,3 +145,16 @@ func TestConsultaProtocoloFault(t *testing.T) {
 		t.Errorf("err = %v, want FaultError", err)
 	}
 }
+
+func TestIsAuthorized(t *testing.T) {
+	t.Parallel()
+
+	for cStat, want := range map[string]bool{
+		"100": true, "150": true,
+		"": false, "110": false, "301": false, "302": false, "204": false, "539": false, " 100": false,
+	} {
+		if got := dfe.IsAuthorized(cStat); got != want {
+			t.Errorf("IsAuthorized(%q) = %t, want %t", cStat, got, want)
+		}
+	}
+}

@@ -6,17 +6,13 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/guiyones/folio/dfe"
 )
 
 // ErrNotAuthorized is returned by Render for a nfeProc whose protocol is not
 // an authorization: a denied note has a proc too, but no DANFE.
 var ErrNotAuthorized = errors.New("a nota não está autorizada")
-
-// cStat of the protNFe of an authorized note: on time and late.
-const (
-	cStatAuthorized     = "100"
-	cStatAuthorizedLate = "150"
-)
 
 // homologation is the tpAmb of a note without fiscal value.
 const homologation = "2"
@@ -173,9 +169,7 @@ func parse(proc []byte) (note, error) {
 		return note{}, fmt.Errorf("lendo o nfeProc: chave de acesso %q inválida", key)
 	}
 
-	switch cStat := strings.TrimSpace(p.Prot.Inf.CStat); cStat {
-	case cStatAuthorized, cStatAuthorizedLate:
-	default:
+	if cStat := strings.TrimSpace(p.Prot.Inf.CStat); !dfe.IsAuthorized(cStat) {
 		return note{}, fmt.Errorf("protocolo com cStat %q: %w", cStat, ErrNotAuthorized)
 	}
 

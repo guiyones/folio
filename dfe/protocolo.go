@@ -89,11 +89,24 @@ func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key strin
 	return r, nil
 }
 
+// cStat of the protNFe of an authorized note: on time and late.
+const (
+	cStatAutorizado          = "100"
+	cStatAutorizadoForaPrazo = "150"
+)
+
+// IsAuthorized reports whether cStat, of a protNFe, is of an authorized
+// note.
+func IsAuthorized(cStat string) bool {
+	return cStat == cStatAutorizado || cStat == cStatAutorizadoForaPrazo
+}
+
 // protOutcome maps the cStat of a protNFe.
 func protOutcome(cStat string) Outcome {
-	switch cStat {
-	case "100", "150":
+	if IsAuthorized(cStat) {
 		return OutcomeAuthorized
+	}
+	switch cStat {
 	case "110", "301", "302", "303":
 		return OutcomeDenied
 	case "204":
