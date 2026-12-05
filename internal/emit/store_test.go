@@ -205,7 +205,7 @@ func TestRecordAuthorizedAdvances(t *testing.T) {
 	r := emit.Result{
 		Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e",
 		Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
-		NextTryAt: now, Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts,
+		NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq,
 	}
 	if err := f.st.Record(context.Background(), c.NFe.ID, r, now.Add(time.Second)); err != nil {
 		t.Fatalf("record: %v", err)
@@ -228,7 +228,7 @@ func TestRecordRejectedKeepsNumber(t *testing.T) {
 	f.create(t, "pedido-2", now)
 	first := f.claim(t, now)
 
-	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: now, Attempts: first.NFe.Attempts}
+	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: now, ClaimSeq: first.NFe.ClaimSeq}
 	if err := f.st.Record(context.Background(), first.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestRecordBlock(t *testing.T) {
 
 	r := emit.Result{
 		CStat: "539", Message: "Duplicidade de NF-e com diferença na Chave de Acesso",
-		NextTryAt: now, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", Attempts: c.NFe.Attempts,
+		NextTryAt: now, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", ClaimSeq: c.NFe.ClaimSeq,
 	}
 	if err := f.st.Record(context.Background(), c.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
@@ -292,7 +292,7 @@ func TestAfterCursor(t *testing.T) {
 	}
 	cursor = page[0].Seq
 
-	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts}
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
 	if err := f.st.Record(ctx, n.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestClaimStuckHoldsAccount(t *testing.T) {
 	f.create(t, "pedido-2", now)
 	first := f.claim(t, now)
 
-	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, Attempts: first.NFe.Attempts}
+	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, ClaimSeq: first.NFe.ClaimSeq}
 	if err := f.st.Record(ctx, first.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
@@ -450,7 +450,7 @@ func TestClaimFairBetweenAccounts(t *testing.T) {
 		if c.NFe.ID != id {
 			t.Fatalf("claim %d = %s (account %s), want %s", i, c.NFe.ID, c.NFe.AccountID, id)
 		}
-		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: at, Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts}
+		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: at, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
 		if err := f.st.Record(ctx, id, r, at); err != nil {
 			t.Fatalf("record: %v", err)
 		}
@@ -474,15 +474,15 @@ func TestRecordFence(t *testing.T) {
 
 	won := emit.Result{
 		Status: emit.StatusAuthorized, CStat: "100", Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
-		NextTryAt: later, Numbering: emit.AdvanceNumber, Attempts: winner.NFe.Attempts,
+		NextTryAt: later, Numbering: emit.AdvanceNumber, ClaimSeq: winner.NFe.ClaimSeq,
 	}
 	if err := f.st.Record(ctx, winner.NFe.ID, won, later); err != nil {
 		t.Fatalf("winner record: %v", err)
 	}
 
 	lost := []emit.Result{
-		{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: later, Attempts: late.NFe.Attempts},
-		{CStat: "539", Message: "Duplicidade", NextTryAt: later, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", Attempts: late.NFe.Attempts},
+		{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: later, ClaimSeq: late.NFe.ClaimSeq},
+		{CStat: "539", Message: "Duplicidade", NextTryAt: later, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", ClaimSeq: late.NFe.ClaimSeq},
 	}
 	for _, r := range lost {
 		if err := f.st.Record(ctx, late.NFe.ID, r, later.Add(time.Second)); !errors.Is(err, emit.ErrLost) {
@@ -497,4 +497,95 @@ func TestRecordFence(t *testing.T) {
 	if e := f.emitter(t); e.BlockedReason != "" || e.NextNumber != 8 {
 		t.Errorf("emitter = %+v, want not blocked and next 8", e)
 	}
+}
+
+// TestRetryOnlyStuck: Retry is for a stuck note. Any other note keeps its
+// attempts and its lease, or a note in flight would get extra attempts and
+// be claimed by two workers.
+func TestRetryOnlyStuck(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	queued := f.create(t, "pedido-1", now)
+	later := now.Add(time.Hour)
+
+	if err := f.st.Retry(ctx, queued.ID, later); !errors.Is(err, emit.ErrNotStuck) {
+		t.Errorf("retry of a queued note: err = %v, want ErrNotStuck", err)
+	}
+
+	c := f.claim(t, now)
+	if err := f.st.Retry(ctx, c.NFe.ID, later); !errors.Is(err, emit.ErrNotStuck) {
+		t.Errorf("retry of a note in flight: err = %v, want ErrNotStuck", err)
+	}
+	got := f.get(t, c.NFe.ID)
+	if got.Attempts != 1 || !got.NextTryAt.Equal(c.NFe.NextTryAt) || got.Seq != c.NFe.Seq {
+		t.Errorf("after the refused retry: attempts %d next %v seq %d; want %d %v %d", got.Attempts, got.NextTryAt, got.Seq,
+			c.NFe.Attempts, c.NFe.NextTryAt, c.NFe.Seq)
+	}
+}
+
+// TestRecordFenceSurvivesReset: Retry and Block zero the attempts, so the
+// attempts cannot be the fence: a claim after the reset would have the same
+// count as a late worker from before it. The fence is claim_seq, which only
+// goes up.
+func TestRecordFenceSurvivesReset(t *testing.T) {
+	t.Parallel()
+	rejected := func(c emit.Claimed) emit.Result {
+		return emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: now, ClaimSeq: c.NFe.ClaimSeq}
+	}
+
+	t.Run("retry", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		ctx := context.Background()
+		late := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+		if _, err := f.db.Exec(`UPDATE emit_nfes SET stuck = true WHERE id = $1`, late.NFe.ID.String()); err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		later := now.Add(time.Hour)
+		if err := f.st.Retry(ctx, late.NFe.ID, later); err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		winner := f.claim(t, later)
+		if winner.NFe.Attempts != late.NFe.Attempts || winner.NFe.ClaimSeq <= late.NFe.ClaimSeq {
+			t.Fatalf("claim after retry: attempts %d claim_seq %d; want attempts %d and claim_seq above %d",
+				winner.NFe.Attempts, winner.NFe.ClaimSeq, late.NFe.Attempts, late.NFe.ClaimSeq)
+		}
+
+		if err := f.st.Record(ctx, late.NFe.ID, rejected(late), later); !errors.Is(err, emit.ErrLost) {
+			t.Errorf("late record: err = %v, want ErrLost", err)
+		}
+		if got := f.get(t, late.NFe.ID); got.Status != emit.StatusSending {
+			t.Errorf("note = %s, want enviando (the winner's)", got.Status)
+		}
+	})
+
+	t.Run("block", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		ctx := context.Background()
+		late := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+		later := now.Add(lease + time.Second)
+		second := f.claim(t, later)
+		block := emit.Result{CStat: "539", Message: "Duplicidade", NextTryAt: later, Numbering: emit.Block,
+			BlockReason: "número 7 já usado com outra chave", ClaimSeq: second.NFe.ClaimSeq}
+		if err := f.st.Record(ctx, second.NFe.ID, block, later); err != nil {
+			t.Fatalf("block: %v", err)
+		}
+		if err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, 20, later); err != nil {
+			t.Fatalf("put emitter: %v", err)
+		}
+		winner := f.claim(t, later)
+		if winner.NFe.Attempts != late.NFe.Attempts || winner.NFe.ClaimSeq <= second.NFe.ClaimSeq {
+			t.Fatalf("claim after the block: attempts %d claim_seq %d; want attempts %d and claim_seq above %d",
+				winner.NFe.Attempts, winner.NFe.ClaimSeq, late.NFe.Attempts, second.NFe.ClaimSeq)
+		}
+
+		if err := f.st.Record(ctx, late.NFe.ID, rejected(late), later); !errors.Is(err, emit.ErrLost) {
+			t.Errorf("late record: err = %v, want ErrLost", err)
+		}
+		if got := f.get(t, late.NFe.ID); got.Status != emit.StatusSending || got.Numero == nil || *got.Numero != 20 {
+			t.Errorf("note = %s numero %v, want enviando with 20 (the winner's)", got.Status, got.Numero)
+		}
+	})
 }

@@ -170,3 +170,9 @@ CREATE UNIQUE INDEX emit_nfes_number_used ON emit_nfes (account_id, serie, numer
 	WHERE status IN ('autorizada', 'denegada', 'cancelando', 'cancelada');
 
 CREATE INDEX emit_nfes_account_seq ON emit_nfes (account_id, seq);
+
+-- Version: 1.04
+-- Description: Count the claims of an issued note, to fence late writes
+-- attempts goes back to 0 when an operator retries the note or the account
+-- is blocked; claim_seq only goes up.
+ALTER TABLE emit_nfes ADD COLUMN claim_seq BIGINT NOT NULL DEFAULT 0;

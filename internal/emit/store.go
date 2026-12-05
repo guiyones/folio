@@ -58,6 +58,7 @@ type NFe struct {
 	LastMessage string
 	TotalCents  int64
 	Attempts    int
+	ClaimSeq    int64
 	NextTryAt   time.Time
 	Stuck       bool
 	Seq         int64
@@ -92,9 +93,10 @@ const (
 // stored ones, except that a note going to verificando drops its receipt:
 // it is asked by key from then on, and a 217 sends it again with a new lot.
 //
-// Attempts is the note's attempts as the claim returned them. It fences the
+// ClaimSeq is the note's claim_seq as the claim returned it. It fences the
 // write: a worker that overran its lease does not overwrite the worker that
-// claimed the note after it.
+// claimed the note after it. Unlike the attempts, claim_seq only goes up, so
+// a Retry or a Block in between does not let the late worker through.
 type Result struct {
 	Status      Status
 	CStat       string
@@ -107,7 +109,7 @@ type Result struct {
 	Stuck       bool
 	Numbering   Numbering
 	BlockReason string
-	Attempts    int
+	ClaimSeq    int64
 }
 
 // =============================================================================
@@ -182,7 +184,8 @@ func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 // stuck, and otherwise nothing is (a stuck one waits for Retry). With
 // none, the oldest due note in the queue gets the next number reserved
 // (série, number, a random cNF, the key and issued_at now) and becomes
-// enviando. The note's attempts go up, next_try_at moves to now + lease,
+// enviando. The note's attempts and claim_seq go up, next_try_at moves to
+// now + lease,
 // and the claim commits before returning, so no transaction stays open
 // while SEFAZ answers. The scan's pause does not stop the emission. found
 // is false when there is nothing to send.
@@ -219,14 +222,14 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 
 	const qt = `
 	UPDATE emit_nfes SET
-		attempts = attempts + 1, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $3
+		attempts = attempts + 1, claim_seq = claim_seq + 1, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $3
 	WHERE id = $1
 	RETURNING ` + nfeColumns
 
 	const qr = `
 	UPDATE emit_nfes SET
 		status = 'enviando', serie = $2, numero = $3, cnf = $4, key = $5, issued_at = $6,
-		attempts = attempts + 1, next_try_at = $7, seq = nextval('emit_seq'), updated_at = $6
+		attempts = attempts + 1, claim_seq = claim_seq + 1, next_try_at = $7, seq = nextval('emit_seq'), updated_at = $6
 	WHERE id = $1
 	RETURNING ` + nfeColumns
 
@@ -306,8 +309,8 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 
 // Record stores what the worker learned about the note id, with the
 // account's emitters row locked, and gives the note a new seq. It returns
-// ErrLost, and changes nothing, when the note's attempts are no longer
-// r.Attempts: another claim took the note since.
+// ErrLost, and changes nothing, when the note's claim_seq is no longer
+// r.ClaimSeq: another claim took the note since.
 func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Time) error {
 	if r.Numbering == Block && r.BlockReason == "" {
 		return fmt.Errorf("record: note[%s]: %w: bloqueio sem motivo", id, ErrInvalid)
@@ -325,7 +328,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		signed_xml = COALESCE($7, signed_xml),
 		proc_xml = COALESCE($8, proc_xml),
 		next_try_at = $9, stuck = $11, seq = nextval('emit_seq'), updated_at = $10
-	WHERE id = $1 AND attempts = $12
+	WHERE id = $1 AND claim_seq = $12
 	RETURNING account_id, numero`
 
 	const qr = `
@@ -333,7 +336,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		status = 'na_fila', serie = NULL, numero = NULL, cnf = NULL, key = NULL, issued_at = NULL,
 		signed_xml = NULL, recibo = '', attempts = 0, stuck = false, last_cstat = $2, last_message = $3,
 		next_try_at = $4, seq = nextval('emit_seq'), updated_at = $5
-	WHERE id = $1 AND attempts = $6`
+	WHERE id = $1 AND claim_seq = $6`
 
 	const qa = `UPDATE emitters SET next_number = GREATEST(next_number, $2 + 1) WHERE account_id = $1`
 	const qb = `UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`
@@ -345,7 +348,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		}
 
 		if r.Numbering == Block {
-			res, err := tx.ExecContext(ctx, qr, id.String(), r.CStat, r.Message, next, now, r.Attempts)
+			res, err := tx.ExecContext(ctx, qr, id.String(), r.CStat, r.Message, next, now, r.ClaimSeq)
 			if err != nil {
 				return fmt.Errorf("releasing the number: %w", db.Map(err))
 			}
@@ -363,7 +366,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			Numero    sql.NullInt64 `db:"numero"`
 		}
 		err = tx.GetContext(ctx, &row, qu, id.String(), string(r.Status), r.CStat, r.Message, r.Protocol, r.Recibo,
-			r.SignedXML, r.ProcXML, next, now, r.Stuck, r.Attempts)
+			r.SignedXML, r.ProcXML, next, now, r.Stuck, r.ClaimSeq)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return ErrLost
@@ -431,21 +434,23 @@ func (s *Store) ForClient(ctx context.Context, clientID, id uuid.UUID) (NFe, err
 }
 
 // Retry gives a stuck note a fresh start: stuck false, attempts 0 and due
-// at now.
+// at now. A note that is not stuck is left alone, with ErrNotStuck: zeroing
+// the attempts of a note in flight would hand it to a second worker.
 func (s *Store) Retry(ctx context.Context, id uuid.UUID, now time.Time) error {
 	const q = `
 	UPDATE emit_nfes SET
 		stuck = false, attempts = 0, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $2
-	WHERE id = $1`
+	WHERE id = $1 AND stuck`
 
 	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		if _, err := lockNote(ctx, tx, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, q, id.String(), now); err != nil {
+		res, err := tx.ExecContext(ctx, q, id.String(), now)
+		if err != nil {
 			return fmt.Errorf("updating note: %w", db.Map(err))
 		}
-		return nil
+		return db.MustAffect(res, ErrNotStuck)
 	})
 	if err != nil {
 		return fmt.Errorf("retry: note[%s]: %w", id, err)
@@ -494,7 +499,7 @@ func mapNoteErr(err error) error {
 
 const nfeColumns = `id, account_id, idem_key, body_hash, reference, request, status, serie, numero, cnf,
 	key, issued_at, signed_xml, proc_xml, recibo, protocol, last_cstat, last_message, total_cents,
-	attempts, next_try_at, stuck, seq, created_at, updated_at`
+	attempts, claim_seq, next_try_at, stuck, seq, created_at, updated_at`
 
 type dbNFe struct {
 	ID          string         `db:"id"`
@@ -517,6 +522,7 @@ type dbNFe struct {
 	LastMessage string         `db:"last_message"`
 	TotalCents  int64          `db:"total_cents"`
 	Attempts    int            `db:"attempts"`
+	ClaimSeq    int64          `db:"claim_seq"`
 	NextTryAt   time.Time      `db:"next_try_at"`
 	Stuck       bool           `db:"stuck"`
 	Seq         int64          `db:"seq"`
@@ -550,6 +556,7 @@ func (row dbNFe) toNFe() (NFe, error) {
 		LastMessage: row.LastMessage,
 		TotalCents:  row.TotalCents,
 		Attempts:    row.Attempts,
+		ClaimSeq:    row.ClaimSeq,
 		NextTryAt:   row.NextTryAt,
 		Stuck:       row.Stuck,
 		Seq:         row.Seq,

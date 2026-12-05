@@ -15,4 +15,7 @@ var (
 	// ErrLost is returned by Record when the note was claimed again after
 	// the claim the result comes from: the late worker lost the note.
 	ErrLost = errors.New("a nota foi pega de novo por outra rodada")
+
+	// ErrNotStuck is returned by Retry for a note that is not stuck.
+	ErrNotStuck = errors.New("a nota não está parada")
 )

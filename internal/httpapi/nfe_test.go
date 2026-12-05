@@ -294,7 +294,7 @@ func TestNFeXMLBeforeAuthorized409(t *testing.T) {
 		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
 	}
 	res := emit.Result{Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e", Protocol: "141260000000001",
-		ProcXML: []byte("<nfeProc/>"), Numbering: emit.AdvanceNumber, Attempts: c.NFe.Attempts}
+		ProcXML: []byte("<nfeProc/>"), Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
 	if err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}

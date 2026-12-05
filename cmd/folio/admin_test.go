@@ -152,7 +152,7 @@ func TestAdminNfeRetry(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
 	}
-	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, Attempts: c.NFe.Attempts}
+	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, ClaimSeq: c.NFe.ClaimSeq}
 	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
@@ -176,7 +176,17 @@ func TestAdminNfeRetry(t *testing.T) {
 		t.Errorf("claim after nfe-retry: ok %v, %v, id %s, attempts %d", ok, err, again.NFe.ID, again.NFe.Attempts)
 	}
 
+	// The note is no longer stuck: a second retry is refused and leaves the
+	// new claim alone.
 	var out bytes.Buffer
+	err = admin(ctx, []string{"nfe-retry", "--nfe", c.NFe.ID.String()}, &out)
+	if err == nil || err.Error() != "a nota não está parada" {
+		t.Errorf("nfe-retry of a note that is not stuck: err = %v", err)
+	}
+	if got, err := st.ForClient(ctx, clientID, c.NFe.ID); err != nil || got.Attempts != 1 {
+		t.Errorf("after the refused nfe-retry: attempts %d, %v; want 1", got.Attempts, err)
+	}
+
 	for _, args := range [][]string{{"nfe-retry"}, {"nfe-retry", "--nfe", uuid.NewV7().String()}} {
 		if err := admin(ctx, args, &out); err == nil {
 			t.Errorf("admin %v succeeded", args)

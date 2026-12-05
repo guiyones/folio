@@ -115,7 +115,7 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	}
 
 	// The wait counts from the answer, not from the claim.
-	res.Attempts = n.Attempts
+	res.ClaimSeq = n.ClaimSeq
 	res.NextTryAt = w.Now().Add(wait(n.Attempts))
 	res.Stuck = stuck(n, res.Status)
 	switch err := w.record(ctx, n, res, log); {
@@ -171,7 +171,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 		// note may exist at SEFAZ, and only this XML matches it.
 		keep := Result{
 			Status: n.Status, CStat: n.LastCStat, Message: n.LastMessage, SignedXML: signed,
-			NextTryAt: n.NextTryAt, Stuck: stuck(n, n.Status), Attempts: n.Attempts,
+			NextTryAt: n.NextTryAt, Stuck: stuck(n, n.Status), ClaimSeq: n.ClaimSeq,
 		}
 		if err := w.record(ctx, n, keep, log); err != nil {
 			return Result{}, err

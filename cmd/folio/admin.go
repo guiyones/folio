@@ -205,7 +205,10 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := emitters.Retry(ctx, id, now); err != nil {
+		switch err := emitters.Retry(ctx, id, now); {
+		case errors.Is(err, emit.ErrNotStuck):
+			return emit.ErrNotStuck // the operator reads only the message
+		case err != nil:
 			return err
 		}
 		fmt.Fprintln(out, "a nota volta para a fila; o envio tenta de novo em até 5 segundos")
