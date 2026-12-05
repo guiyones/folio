@@ -21,6 +21,10 @@ var (
 
 	// ErrNotStuck is returned by Retry for a note that is not stuck.
 	ErrNotStuck = errors.New("a nota não está parada")
+
+	// ErrNoDANFE is returned by DANFEMark for a note that is neither
+	// authorized nor cancelled.
+	ErrNoDANFE = errors.New("a nota não tem DANFE")
 )
 
 // NoteInFlightError is returned by PutEmitter when the série or the next

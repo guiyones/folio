@@ -10,6 +10,7 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/danfe"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 	"github.com/jmoiron/sqlx"
@@ -617,5 +618,37 @@ func TestRecordLastNumberBlocks(t *testing.T) {
 	}
 	if got, ok, err := f.st.Claim(ctx, now.Add(time.Hour), lease); err != nil || ok {
 		t.Errorf("claim with the numbers used up: got %s ok %v, %v; want nothing", got.NFe.ID, ok, err)
+	}
+}
+
+// TestDANFEMark checks which notes have a DANFE and with which mark: only
+// an authorized note has one, and it keeps it, stamped, after cancelled.
+func TestDANFEMark(t *testing.T) {
+	t.Parallel()
+	proc := []byte("<nfeProc/>")
+
+	tests := []struct {
+		name   string
+		status emit.Status
+		proc   []byte
+		want   danfe.Mark
+		err    error
+	}{
+		{"Authorized", emit.StatusAuthorized, proc, danfe.NoMark, nil},
+		{"Cancelled", emit.StatusCancelled, proc, danfe.Cancelled, nil},
+		{"AuthorizedNoProc", emit.StatusAuthorized, nil, danfe.NoMark, emit.ErrNoDANFE},
+		{"CancelledNoProc", emit.StatusCancelled, nil, danfe.NoMark, emit.ErrNoDANFE},
+		{"Denied", emit.StatusDenied, proc, danfe.NoMark, emit.ErrNoDANFE},
+		{"Cancelling", emit.StatusCancelling, proc, danfe.NoMark, emit.ErrNoDANFE},
+		{"Queued", emit.StatusQueued, nil, danfe.NoMark, emit.ErrNoDANFE},
+		{"Rejected", emit.StatusRejected, nil, danfe.NoMark, emit.ErrNoDANFE},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := emit.NFe{Status: tt.status, ProcXML: tt.proc}.DANFEMark()
+			if !errors.Is(err, tt.err) || got != tt.want {
+				t.Errorf("DANFEMark = %v, %v; want %v, %v", got, err, tt.want, tt.err)
+			}
+		})
 	}
 }

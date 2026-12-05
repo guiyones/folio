@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/danfe"
 	"github.com/guiyones/folio/internal/platform/db"
 	"github.com/jmoiron/sqlx"
 )
@@ -70,6 +71,19 @@ type NFe struct {
 	Seq         int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// DANFEMark returns the mark the DANFE of the note is drawn with, or
+// ErrNoDANFE. Only an authorized note has a DANFE, and it keeps it, stamped,
+// after being cancelled; a denied note has a nfeProc but no DANFE.
+func (n NFe) DANFEMark() (danfe.Mark, error) {
+	switch {
+	case len(n.ProcXML) > 0 && n.Status == StatusAuthorized:
+		return danfe.NoMark, nil
+	case len(n.ProcXML) > 0 && n.Status == StatusCancelled:
+		return danfe.Cancelled, nil
+	}
+	return danfe.NoMark, ErrNoDANFE
 }
 
 // Claimed is a note the worker took, with the emitter as the claim read it
