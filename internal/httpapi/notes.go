@@ -104,6 +104,11 @@ func (s *server) RequestCiencia(ctx context.Context, req gen.RequestCienciaReque
 	conflict := func(msg string) gen.RequestCienciaResponseObject {
 		return gen.RequestCiencia409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}
 	}
+	// The Ciência only leaves in a scan: with the scan off it would wait
+	// forever.
+	if !a.ScanEnabled {
+		return conflict(account.ErrScanDisabled.Error()), nil
+	}
 	if err := note.CanRequestCiencia(n, a.AutoCiencia); err != nil {
 		return conflict(err.Error()), nil
 	}

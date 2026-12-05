@@ -689,3 +689,32 @@ func TestScanDisabled409(t *testing.T) {
 		t.Errorf("status = %d %s", r.status, r.body)
 	}
 }
+
+// A Ciência only leaves in a scan: with the scan off it would be accepted
+// and never sent.
+func TestManualCienciaScanDisabled409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	if _, err := a.db.Exec(`UPDATE accounts SET auto_ciencia = false`); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	tn.account.AutoCiencia = false
+	n := a.addNote(tn.account, key[:43]+"6", 1, false)
+	if err := a.accounts.SetScanEnabled(context.Background(), tn.account.ID, false); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	r := a.post("/v1/notes/"+n.ID.String()+"/ciencia", tn.key)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "a consulta da conta está desligada" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+
+	got, err := a.notes.ForClient(context.Background(), tn.client.ID, n.ID)
+	if err != nil {
+		t.Fatalf("note: %v", err)
+	}
+	if got.Ciencia != n.Ciencia || got.Seq != n.Seq {
+		t.Errorf("note changed: ciência %q seq %d, want %q and %d", got.Ciencia, got.Seq, n.Ciencia, n.Seq)
+	}
+}
