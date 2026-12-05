@@ -8,7 +8,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/guiyones/folio/internal/platform/barcode"
 	"github.com/guiyones/folio/internal/platform/pdf"
@@ -68,7 +67,9 @@ const (
 const (
 	labelSize = 5.0
 	valueSize = 8.0
-	minSize   = 5.5 // a value that does not fit shrinks down to this
+	minSize   = 5.5 // a value that does not fit shrinks down to this,
+	tinySize  = 4.0 // and down to this, the smallest still legible, before it breaks
+	pairSize  = 5.0 // the largest size two lines fit under the label of a box
 	itemSize  = 6.0
 	itemLine  = 7.0 // distance between the lines of one item
 	itemPad   = 3.0
@@ -138,10 +139,10 @@ const (
 	colDesc = 1
 )
 
-// itemRow is one item ready to draw: the lines of each column and the
-// height they take.
+// itemRow is one item ready to draw: the text of each column and the
+// height it takes.
 type itemRow struct {
-	cells [len(columns)][]string
+	cells [len(columns)]fitted
 	h     float64
 }
 
@@ -287,7 +288,9 @@ func (r *renderer) header(y float64, sheet, sheets int) float64 {
 		r.text(left, ty, emitterW, pdf.HelveticaBold, 10, line, alignCenter)
 		ty += 11
 	}
-	ty += 3
+	// ty is now the baseline the last line of the name would have had: each
+	// line of the address goes its own size, and a little more, under it.
+	ty -= 5.5
 	a := n.Emit.Ender
 	lines := []string{
 		join(" - ", a.street(), a.XBairro),
@@ -295,11 +298,12 @@ func (r *renderer) header(y float64, sheet, sheets int) float64 {
 		prefixed("Fone: ", phone(a.Fone)),
 	}
 	for _, line := range lines {
-		if line == "" {
-			continue
+		// The address breaks in lines when it is long: there is room under it.
+		v := fitValue(pdf.Helvetica, 7, line, emitterW-8, 2, 7)
+		for _, l := range v.lines {
+			ty += v.size + 1.5
+			r.text(left+4, ty, emitterW-8, pdf.Helvetica, v.size, l, alignCenter)
 		}
-		r.fit(left+4, ty, emitterW-8, pdf.Helvetica, 7, line, alignCenter)
-		ty += 8.5
 	}
 
 	// DANFE box.
@@ -380,8 +384,8 @@ func (r *renderer) recipient(y float64) float64 {
 		cell{w: 80, label: "DATA DA EMISSÃO", value: date(n.Ide.DhEmi), align: alignCenter},
 	)
 	y = r.row(left, y, width,
-		cell{label: "ENDEREÇO", value: a.street()},
-		cell{w: 140, label: "BAIRRO / DISTRITO", value: a.XBairro},
+		cell{label: "ENDEREÇO", value: a.street(), lines: 2},
+		cell{w: 140, label: "BAIRRO / DISTRITO", value: a.XBairro, lines: 2},
 		cell{w: 70, label: "CEP", value: cep(a.CEP)},
 		cell{w: 80, label: "DATA DA SAÍDA / ENTRADA", value: date(n.Ide.DhSaiEnt), align: alignCenter},
 	)
@@ -461,7 +465,8 @@ func (r *renderer) carrier(y float64) float64 {
 }
 
 // rows prepares the items: the code and the description break in lines
-// inside their columns, and the row grows with them.
+// inside their columns, the other values shrink and only then break, and
+// the row grows with the lines.
 func (r *renderer) rows() []itemRow {
 	rows := make([]itemRow, len(r.n.Det))
 
@@ -484,11 +489,13 @@ func (r *renderer) rows() []itemRow {
 
 		lines := 1
 		for c, v := range values {
-			rows[i].cells[c] = []string{v}
+			w := r.colW[c] - 4
 			if c == colCode || c == colDesc {
-				rows[i].cells[c] = pdf.Wrap(pdf.Helvetica, itemSize, v, r.colW[c]-4)
+				rows[i].cells[c] = fitted{size: itemSize, lines: pdf.Wrap(pdf.Helvetica, itemSize, v, w)}
+			} else {
+				rows[i].cells[c] = fitValue(pdf.Helvetica, itemSize, v, w, 1, itemSize)
 			}
-			lines = max(lines, len(rows[i].cells[c]))
+			lines = max(lines, len(rows[i].cells[c].lines))
 		}
 		rows[i].h = float64(lines)*itemLine + itemPad
 	}
@@ -524,9 +531,9 @@ func (r *renderer) table(top, bottom float64, rows []itemRow) {
 		}
 
 		x := left
-		for c, lines := range row.cells {
-			for l, line := range lines {
-				r.fit(x+2, y+itemLine+0.5+itemLine*float64(l), r.colW[c]-4, pdf.Helvetica, itemSize, line, columns[c].align)
+		for c, v := range row.cells {
+			for l, line := range v.lines {
+				r.text(x+2, y+itemLine+0.5+itemLine*float64(l), r.colW[c]-4, pdf.Helvetica, v.size, line, columns[c].align)
 			}
 			x += r.colW[c]
 		}
@@ -611,13 +618,16 @@ func (r *renderer) extraBlock(y, h float64, cpl, fisco []string) {
 // Pieces the blocks are made of.
 
 // cell is one box of a row: a small label on top and the value under it.
-// The cell with width 0 takes what the others leave of the row.
+// The cell with width 0 takes what the others leave of the row. A value
+// that does not fit shrinks; lines is in how many lines it may break before
+// it shrinks to the smallest size, one when not set.
 type cell struct {
 	w     float64
 	label string
 	value string
 	align align
 	bold  bool
+	lines int
 }
 
 // row draws the cells side by side from x, y, filling the width w, and
@@ -638,7 +648,17 @@ func (r *renderer) row(x, y, w float64, cells ...cell) float64 {
 
 		r.doc.Rect(x, y, cw, fieldH, stroke)
 		r.doc.Text(x+1.5, y+6, pdf.Helvetica, labelSize, c.label)
-		r.fit(x+3, y+fieldH-4, cw-6, font, valueSize, c.value, c.align)
+
+		// One line sits where it always did; more lines end a little lower
+		// and climb towards the label.
+		v := fitValue(font, valueSize, c.value, cw-6, max(c.lines, 1), pairSize)
+		base := y + fieldH - 4
+		if len(v.lines) > 1 {
+			base = y + fieldH - 2 - (v.size+0.5)*float64(len(v.lines)-1)
+		}
+		for l, line := range v.lines {
+			r.text(x+3, base+(v.size+0.5)*float64(l), cw-6, font, v.size, line, c.align)
+		}
 		x += cw
 	}
 
@@ -683,20 +703,47 @@ func (r *renderer) text(x, y, w float64, f pdf.Font, size float64, s string, a a
 	r.doc.Text(x, y, f, size, s)
 }
 
-// fit is text for a value that may not fit in w: it shrinks down to
-// minSize and, if that is not enough, loses its end.
-func (r *renderer) fit(x, y, w float64, f pdf.Font, size float64, s string, a align) {
+// fitted is a value ready to draw: the size it shrank to and its lines.
+type fitted struct {
+	size  float64
+	lines []string
+}
+
+// fitValue decides how the value s is written in the width w, without ever
+// losing a part of it. In order of preference: one line, shrinking from
+// size down to minSize; up to lines lines, from linesSize down to tinySize;
+// one line down to tinySize; and at last as many lines of tinySize as it
+// takes.
+func fitValue(f pdf.Font, size float64, s string, w float64, lines int, linesSize float64) fitted {
+	s = strings.TrimSpace(s)
 	if s == "" {
-		return
+		return fitted{size: size}
 	}
-	for size > minSize && pdf.TextWidth(f, size, s) > w {
-		size = max(size-0.5, minSize)
+
+	const step = 0.5
+	oneLine := func(from, to float64) (fitted, bool) {
+		for sz := from; sz >= to; sz -= step {
+			if pdf.TextWidth(f, sz, s) <= w {
+				return fitted{size: sz, lines: []string{s}}, true
+			}
+		}
+		return fitted{}, false
 	}
-	for s != "" && pdf.TextWidth(f, size, s) > w {
-		_, last := utf8.DecodeLastRuneInString(s)
-		s = s[:len(s)-last]
+
+	if v, ok := oneLine(size, min(size, minSize)); ok {
+		return v
 	}
-	r.text(x, y, w, f, size, s, a)
+	if lines > 1 {
+		for sz := min(size, linesSize); sz >= tinySize; sz -= step {
+			if broken := pdf.Wrap(f, sz, s, w); len(broken) <= lines {
+				return fitted{size: sz, lines: broken}
+			}
+		}
+	}
+	if v, ok := oneLine(min(size, minSize)-step, tinySize); ok {
+		return v
+	}
+	return fitted{size: tinySize, lines: pdf.Wrap(f, tinySize, s, w)}
 }
 
 // firstLines keeps at most n lines.

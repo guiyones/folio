@@ -137,6 +137,31 @@ func spaced(key string) string {
 	return strings.Join(groups, " ")
 }
 
+// pdfRaw is the text of the PDF in the order it was drawn, without any
+// white space: a value broken in lines comes out whole.
+func pdfRaw(t *testing.T, b []byte) string {
+	t.Helper()
+	return strings.Join(strings.Fields(tool(t, b, "pdftotext", "-raw", "PDF", "-")), "")
+}
+
+// fixture reads testdata/proc-homolog.xml and replaces each old with new,
+// given in pairs. The DANFE does not check the signature, so the changed
+// proc still draws.
+func fixture(t *testing.T, oldnew ...string) []byte {
+	t.Helper()
+	proc, err := os.ReadFile(fixturePath)
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	for i := 0; i < len(oldnew); i += 2 {
+		if !bytes.Contains(proc, []byte(oldnew[i])) {
+			t.Fatalf("Seeding error: the fixture does not have %q", oldnew[i])
+		}
+		proc = bytes.Replace(proc, []byte(oldnew[i]), []byte(oldnew[i+1]), 1)
+	}
+	return proc
+}
+
 func render(t *testing.T, proc []byte, mark danfe.Mark) []byte {
 	t.Helper()
 	b, err := danfe.Render(proc, mark)
@@ -234,6 +259,42 @@ func TestRenderLongNote(t *testing.T) {
 		if strings.Contains(sheets[1], only) {
 			t.Errorf("sheet 2 repeats %q", only)
 		}
+	}
+}
+
+// TestRenderExtremes draws the largest values the layout of the NF-e
+// accepts: nothing of a number, a unit or an address is lost.
+func TestRenderExtremes(t *testing.T) {
+	t.Parallel()
+
+	street := strings.Repeat("Rua Abc ", 7) + "Fim1"  // 60 characters
+	number := strings.Repeat("12345 ", 9) + "Fim2"    // 58
+	extra := strings.Repeat("Bloco Z ", 7) + "Fim3"   // 60
+	district := strings.Repeat("Bairro ", 8) + "Fim4" // 60
+
+	proc := fixture(t,
+		"<uCom>UN</uCom><qCom>2.0000</qCom><vUnCom>10.0000</vUnCom><vProd>20.00</vProd>",
+		"<uCom>UNIDAD</uCom><qCom>999999.9999</qCom><vUnCom>1234567.1234567890</vUnCom><vProd>9999999.99</vProd>",
+		"<xLgr>Rua das Acácias</xLgr><nro>100</nro><xBairro>Centro</xBairro>",
+		"<xLgr>"+street+"</xLgr><nro>"+number+"</nro><xCpl>"+extra+"</xCpl><xBairro>"+district+"</xBairro>",
+		"<xLgr>Avenida das Palmeiras</xLgr><nro>250</nro><xCpl>Sala 2</xCpl><xBairro>Batel</xBairro>",
+		"<xLgr>"+street+"</xLgr><nro>"+number+"</nro><xCpl>"+extra+"</xCpl><xBairro>"+district+"</xBairro>",
+	)
+
+	raw := pdfRaw(t, render(t, proc, danfe.NoMark))
+	address := street + ", " + number + " - " + extra
+	for _, want := range []string{
+		"UNIDAD", "999.999,9999", "1.234.567,1234567890", "9.999.999,99",
+		address + " - " + district, // the emitter
+		address, district,          // the recipient
+	} {
+		want = strings.Join(strings.Fields(want), "")
+		if n := strings.Count(raw, want); n == 0 {
+			t.Errorf("the PDF does not have %q whole", want)
+		}
+	}
+	if n := strings.Count(raw, strings.Join(strings.Fields(address), "")); n != 2 {
+		t.Errorf("the address shows %d times whole, want 2 (emitter and recipient)", n)
 	}
 }
 
