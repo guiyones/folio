@@ -69,6 +69,7 @@ func qpdfCheck(t *testing.T, b []byte) string {
 }
 
 func TestPDFQpdfCheck(t *testing.T) {
+	t.Parallel()
 	b := sampleDoc(t)
 
 	if !bytes.HasPrefix(b, []byte("%PDF-1.4\n")) {
@@ -92,6 +93,7 @@ func TestPDFQpdfCheck(t *testing.T) {
 }
 
 func TestPDFTextExtract(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext not installed")
 	}
@@ -109,6 +111,7 @@ func TestPDFTextExtract(t *testing.T) {
 }
 
 func TestTextWidth(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		font pdf.Font
@@ -134,6 +137,7 @@ func TestTextWidth(t *testing.T) {
 }
 
 func TestWrap(t *testing.T) {
+	t.Parallel()
 	const width = 100
 
 	words := make([]string, 30)
@@ -157,6 +161,7 @@ func TestWrap(t *testing.T) {
 }
 
 func TestWrapLongWord(t *testing.T) {
+	t.Parallel()
 	const width = 50
 
 	word := strings.Repeat("çW", 20)
@@ -173,12 +178,14 @@ func TestWrapLongWord(t *testing.T) {
 }
 
 func TestWrapEmpty(t *testing.T) {
+	t.Parallel()
 	if lines := pdf.Wrap(pdf.Helvetica, 10, "   ", 100); len(lines) != 0 {
 		t.Fatalf("got %q, want no lines", lines)
 	}
 }
 
 func TestWinAnsi(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in   string
 		want []byte
@@ -203,6 +210,7 @@ func TestWinAnsi(t *testing.T) {
 }
 
 func TestEscape(t *testing.T) {
+	t.Parallel()
 	const text = `a(b)c\`
 
 	d := pdf.New()
@@ -232,12 +240,14 @@ func TestEscape(t *testing.T) {
 }
 
 func TestBytesWithoutPages(t *testing.T) {
+	t.Parallel()
 	if _, err := pdf.New().Bytes(); !errors.Is(err, pdf.ErrNoPages) {
 		t.Fatalf("got %v, want %v", err, pdf.ErrNoPages)
 	}
 }
 
 func TestDrawBeforeAddPage(t *testing.T) {
+	t.Parallel()
 	d := pdf.New()
 	d.Text(30, 40, pdf.Helvetica, 10, "sem página")
 
@@ -251,12 +261,14 @@ func TestDrawBeforeAddPage(t *testing.T) {
 }
 
 func TestBytesDeterministic(t *testing.T) {
+	t.Parallel()
 	if !bytes.Equal(sampleDoc(t), sampleDoc(t)) {
 		t.Fatal("the same drawing produced different bytes")
 	}
 }
 
 func TestWrapNonPositiveWidth(t *testing.T) {
+	t.Parallel()
 	for _, width := range []float64{0, -1} {
 		lines := pdf.Wrap(pdf.Helvetica, 10, "abc de", width)
 
@@ -268,6 +280,7 @@ func TestWrapNonPositiveWidth(t *testing.T) {
 }
 
 func TestWrapInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	const word = "WWWW\xffW"
 
 	width := pdf.TextWidth(pdf.Helvetica, 10, "WWWWW")
@@ -308,6 +321,7 @@ func pageStream(t *testing.T, b []byte) string {
 }
 
 func TestContentOperators(t *testing.T) {
+	t.Parallel()
 	d := pdf.New()
 	d.AddPage()
 	d.FillRect(20, 100, 200, 20)
