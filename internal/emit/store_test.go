@@ -589,3 +589,33 @@ func TestRecordFenceSurvivesReset(t *testing.T) {
 		}
 	})
 }
+
+// TestRecordLastNumberBlocks: the note that uses 999999999 is recorded, and
+// the account is blocked instead of next_number going past what a série
+// holds.
+func TestRecordLastNumberBlocks(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	if err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, emit.MaxNumber, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	f.create(t, "pedido-1", now)
+	f.create(t, "pedido-2", now)
+	c := f.claim(t, now)
+
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if got := f.get(t, c.NFe.ID); got.Status != emit.StatusAuthorized || *got.Numero != emit.MaxNumber {
+		t.Errorf("note = %s numero %d, want autorizada with %d", got.Status, *got.Numero, emit.MaxNumber)
+	}
+	const reason = "numeração esgotada; troque a série com folio admin emitente"
+	if e := f.emitter(t); e.NextNumber != emit.MaxNumber || e.BlockedReason != reason {
+		t.Errorf("emitter = next %d blocked %q, want %d and %q", e.NextNumber, e.BlockedReason, emit.MaxNumber, reason)
+	}
+	if got, ok, err := f.st.Claim(ctx, now.Add(time.Hour), lease); err != nil || ok {
+		t.Errorf("claim with the numbers used up: got %s ok %v, %v; want nothing", got.NFe.ID, ok, err)
+	}
+}

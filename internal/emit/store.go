@@ -19,6 +19,12 @@ import (
 // MaxPage bounds a page of After.
 const MaxPage = 500
 
+// MaxNumber is the last number of a série.
+const MaxNumber = 999999999
+
+// msgExhausted blocks the account whose série has no number left.
+const msgExhausted = "numeração esgotada; troque a série com folio admin emitente"
+
 // Status is where an issued note is in its life.
 type Status string
 
@@ -75,7 +81,7 @@ type Claimed struct {
 
 // Numbering is what a Result does to the numbering of the account.
 // AdvanceNumber moves next_number past the note's number (authorized or
-// denied). Block drops the reservation (série, number, cNF, key, issued_at,
+// denied), and blocks the account when that was MaxNumber. Block drops the reservation (série, number, cNF, key, issued_at,
 // signed XML, receipt and attempts), puts the note back in the queue and
 // blocks the account's emission with BlockReason.
 type Numbering int
@@ -338,7 +344,13 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 		next_try_at = $4, seq = nextval('emit_seq'), updated_at = $5
 	WHERE id = $1 AND claim_seq = $6`
 
-	const qa = `UPDATE emitters SET next_number = GREATEST(next_number, $2 + 1) WHERE account_id = $1`
+	// The note that used the last number of the série blocks the account:
+	// there is no next number to reserve.
+	const qa = `
+	UPDATE emitters SET
+		next_number = LEAST(GREATEST(next_number, $2 + 1), $3),
+		blocked_reason = CASE WHEN $2 >= $3 THEN $4 ELSE blocked_reason END
+	WHERE account_id = $1`
 	const qb = `UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`
 
 	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
@@ -378,7 +390,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			if !row.Numero.Valid {
 				return fmt.Errorf("%w: a nota não tem número para avançar", ErrInvalid)
 			}
-			if _, err := tx.ExecContext(ctx, qa, accountID, row.Numero.Int64); err != nil {
+			if _, err := tx.ExecContext(ctx, qa, accountID, row.Numero.Int64, MaxNumber, msgExhausted); err != nil {
 				return fmt.Errorf("advancing the number: %w", db.Map(err))
 			}
 		}
