@@ -106,3 +106,36 @@ func Sheets(proc []byte) ([]Sheet, error) {
 	_, _, sheets := r.sheets()
 	return counted(sheets), nil
 }
+
+// How the DANFE writes what the XML carries.
+var (
+	Number     = number
+	OrZero     = orZero
+	Mask       = mask
+	NoteNumber = noteNumber
+	Freight    = freight
+)
+
+// TaxID is taxID of a party with the given CNPJ and CPF.
+func TaxID(cnpj, cpf string) string {
+	return party{CNPJ: cnpj, CPF: cpf}.taxID()
+}
+
+// Split is split for items of the given heights: it returns the heights
+// each sheet got.
+func Split(heights []float64, first, next float64) [][]float64 {
+	rows := make([]itemRow, len(heights))
+	for i, h := range heights {
+		rows[i].h = h
+	}
+
+	var out [][]float64
+	for _, sheet := range split(rows, first, next) {
+		var hs []float64
+		for _, row := range sheet {
+			hs = append(hs, row.h)
+		}
+		out = append(out, hs)
+	}
+	return out
+}

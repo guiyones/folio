@@ -136,3 +136,141 @@ func TestAfter(t *testing.T) {
 		}
 	}
 }
+
+func TestSplit(t *testing.T) {
+	t.Parallel()
+
+	const first, next = 50.0, 100.0
+
+	for name, tt := range map[string]struct {
+		heights []float64
+		want    [][]float64
+	}{
+		"NoItems":             {nil, [][]float64{nil}},
+		"AllOnTheFirst":       {[]float64{20, 30}, [][]float64{{20, 30}}},
+		"SecondSheet":         {[]float64{20, 30, 10}, [][]float64{{20, 30}, {10}}},
+		"ThirdSheet":          {[]float64{50, 60, 40, 10}, [][]float64{{50}, {60, 40}, {10}}},
+		"FirstWithoutRoom":    {[]float64{60, 10}, [][]float64{nil, {60, 10}}},
+		"TallerThanASheet":    {[]float64{10, 500, 10}, [][]float64{{10}, {500}, {10}}},
+		"OnlyTallerThanSheet": {[]float64{500}, [][]float64{nil, {500}}},
+		"TwoTallerThanSheet":  {[]float64{500, 500}, [][]float64{nil, {500}, {500}}},
+	} {
+		got := danfe.Split(tt.heights, first, next)
+		if !slices.EqualFunc(got, tt.want, func(a, b []float64) bool { return slices.Equal(a, b) }) {
+			t.Errorf("%s: split(%v) = %v, want %v", name, tt.heights, got, tt.want)
+		}
+	}
+}
+
+func TestNumber(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"":              "",
+		"  ":            "",
+		"0":             "0",
+		"0.00":          "0,00",
+		"12.5":          "12,5",
+		"999.99":        "999,99",
+		"1000":          "1.000",
+		"1518.7500":     "1.518,7500",
+		" 1518.75 ":     "1.518,75",
+		"9999999.99":    "9.999.999,99",
+		"123456789.1":   "123.456.789,1",
+		"-5.00":         "-5,00",
+		"-100.00":       "-100,00",
+		"-1000.00":      "-1.000,00",
+		"-1234567.8900": "-1.234.567,8900",
+	} {
+		if got := danfe.Number(in); got != want {
+			t.Errorf("number(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOrZero(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"":        "0,00",
+		" ":       "0,00",
+		"0.00":    "0,00",
+		"18.0000": "18,0000",
+		"1234.5":  "1.234,5",
+	} {
+		if got := danfe.OrZero(in); got != want {
+			t.Errorf("orZero(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMask(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct{ in, pattern, want string }{
+		"CEP":       {"80010000", "#####-###", "80010-000"},
+		"TooShort":  {"8001000", "#####-###", "8001000"},
+		"TooLong":   {"800100000", "#####-###", "800100000"},
+		"Empty":     {"", "#####-###", ""},
+		"NoPattern": {"", "", ""},
+		"Brackets":  {"4130000000", "(##) ####-####", "(41) 3000-0000"},
+	} {
+		if got := danfe.Mask(tt.in, tt.pattern); got != tt.want {
+			t.Errorf("%s: mask(%q, %q) = %q, want %q", name, tt.in, tt.pattern, got, tt.want)
+		}
+	}
+}
+
+func TestTaxID(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct{ cnpj, cpf, want string }{
+		"CNPJ":      {"11222333000181", "", "11.222.333/0001-81"},
+		"CPF":       {"", "12345678909", "123.456.789-09"},
+		"Both":      {"11222333000181", "12345678909", "11.222.333/0001-81"},
+		"None":      {"", "", ""},
+		"ShortCNPJ": {"1122233300018", "", "1122233300018"},
+		"ShortCPF":  {"", "1234567890", "1234567890"},
+	} {
+		if got := danfe.TaxID(tt.cnpj, tt.cpf); got != tt.want {
+			t.Errorf("%s: taxID = %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+func TestNoteNumber(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"1":          "000.000.001",
+		"123":        "000.000.123",
+		"2253":       "000.002.253",
+		"999999999":  "999.999.999",
+		" 42 ":       "000.000.042",
+		"":           "000.000.000",
+		"1234567890": "1234567890",
+	} {
+		if got := danfe.NoteNumber(in); got != want {
+			t.Errorf("noteNumber(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFreight(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"0": "0 - Remetente (CIF)",
+		"1": "1 - Destinatário (FOB)",
+		"2": "2 - Terceiros",
+		"3": "3 - Próprio remetente",
+		"4": "4 - Próprio destinatário",
+		"9": "9 - Sem frete",
+		"":  "",
+		"7": "7",
+	} {
+		if got := danfe.Freight(in); got != want {
+			t.Errorf("freight(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
