@@ -44,3 +44,13 @@ func Stub(proc []byte) (float64, []string, error) {
 	v := received(n.Emit.XNome)
 	return v.size, v.lines, nil
 }
+
+// SituationTitle returns the title of the column of the tax situation of
+// the proc.
+func SituationTitle(proc []byte) (string, error) {
+	n, err := parse(proc)
+	if err != nil {
+		return "", err
+	}
+	return n.situationTitle(), nil
+}

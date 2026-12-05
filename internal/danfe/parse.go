@@ -17,6 +17,13 @@ var ErrNotAuthorized = errors.New("a nota não está autorizada")
 // homologation is the tpAmb of a note without fiscal value.
 const homologation = "2"
 
+// CRT of the emitters of the Simples Nacional, whose items carry a CSOSN
+// in the place of the CST: the Simples itself and the MEI.
+const (
+	crtSimples = "1"
+	crtMEI     = "4"
+)
+
 // The structs below are the part of the nfeProc the DANFE shows. They read
 // more than folio issues today (CPF, CST, IPI, vehicle, weights), so that a
 // note with those fields still prints them.
@@ -52,6 +59,7 @@ type infNFe struct {
 		party
 		Ender address `xml:"enderEmit"`
 		IEST  string  `xml:"IEST"`
+		CRT   string  `xml:"CRT"`
 	} `xml:"emit"`
 	Dest struct {
 		party
@@ -327,4 +335,15 @@ func freight(mod string) string {
 		return "9 - Sem frete"
 	}
 	return mod
+}
+
+// situationTitle is the title of the column of the tax situation, which is
+// the origin of the goods followed by the CST or, when the emitter is of
+// the Simples Nacional, by the CSOSN.
+func (n note) situationTitle() string {
+	switch strings.TrimSpace(n.Emit.CRT) {
+	case crtSimples, crtMEI:
+		return "O/CSOSN"
+	}
+	return "O/CST"
 }

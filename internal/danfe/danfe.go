@@ -121,7 +121,7 @@ var columns = [...]column{
 	{"CÓDIGO", 52, alignLeft},
 	{"DESCRIÇÃO", 0, alignLeft},
 	{"NCM/SH", 34, alignCenter},
-	{"CSOSN", 24, alignCenter},
+	{"", 28, alignCenter}, // titled by the regime of the emitter: situationTitle
 	{"CFOP", 22, alignCenter},
 	{"UN", 22, alignCenter},
 	{"QTD", 36, alignRight},
@@ -134,10 +134,13 @@ var columns = [...]column{
 	{"%IPI", 22, alignRight},
 }
 
-// Columns whose text breaks in lines instead of shrinking.
+// Columns the table treats apart: the text of the code and of the
+// description breaks in lines instead of shrinking, and the title of the
+// tax situation depends on the note.
 const (
-	colCode = 0
-	colDesc = 1
+	colCode      = 0
+	colDesc      = 1
+	colSituation = 3
 )
 
 // itemRow is one item ready to draw: the text of each column and the
@@ -494,7 +497,8 @@ func (r *renderer) rows() []itemRow {
 		p := d.Prod
 
 		// The situation is printed as the layout builds it: the origin of
-		// the goods, then the CSOSN (or the CST of the normal regime).
+		// the goods, then the CSOSN (or the CST of the normal regime). The
+		// title of the column says which: situationTitle.
 		var situation, vBC, vICMS, pICMS string
 		if g := d.Imposto.ICMS.Groups; len(g) > 0 {
 			situation = g[0].Orig + g[0].CSOSN + g[0].CST
@@ -540,7 +544,11 @@ func (r *renderer) table(top, bottom float64, rows []itemRow) {
 		if i > 0 {
 			r.doc.Line(x, y, x, bottom, stroke)
 		}
-		r.text(x, y+7.5, r.colW[i], pdf.HelveticaBold, labelSize, c.title, alignCenter)
+		title := c.title
+		if i == colSituation {
+			title = r.n.situationTitle()
+		}
+		r.text(x, y+7.5, r.colW[i], pdf.HelveticaBold, labelSize, title, alignCenter)
 		x += r.colW[i]
 	}
 

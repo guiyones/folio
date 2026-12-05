@@ -202,7 +202,7 @@ func TestRenderText(t *testing.T) {
 		spaced(key), "Comercial Exemplo Ltda", protocol, "03/12/2026 10:30:05",
 		"SEM VALOR FISCAL", "48,25", "FOLHA 1/1", "000.000.123", "11.222.333/0001-81",
 		"Venda de mercadoria", "12.345.678/0001-95", "Avenida das Palmeiras, 250", "9 - Sem frete",
-		"CÓDIGO", "DESCRIÇÃO", "NCM/SH", "CSOSN", "CFOP", "UN", "QTD", "V.UNIT", "V.TOTAL", "BC ICMS", "V.ICMS", "V.IPI", "%ICMS", "%IPI",
+		"CÓDIGO", "DESCRIÇÃO", "NCM/SH", "O/CSOSN", "CFOP", "UN", "QTD", "V.UNIT", "V.TOTAL", "BC ICMS", "V.ICMS", "V.IPI", "%ICMS", "%IPI",
 		"P001", "Panela de aluminio 20cm", "76151000", "5102", "2,0000", "10,0000", "20,00",
 		"Simples Nacional",
 	)
@@ -337,6 +337,37 @@ func TestStubOneLine(t *testing.T) {
 	}
 
 	wantText(t, pdfText(t, render(t, proc, danfe.NoMark)), want)
+}
+
+// TestSituationTitle checks the title of the column of the tax situation:
+// the Simples Nacional (CRT 1 and 4) fills it with the CSOSN, the other
+// regimes with the CST.
+func TestSituationTitle(t *testing.T) {
+	t.Parallel()
+
+	for crt, want := range map[string]string{
+		"<CRT>1</CRT>": "O/CSOSN",
+		"<CRT>4</CRT>": "O/CSOSN",
+		"<CRT>2</CRT>": "O/CST",
+		"<CRT>3</CRT>": "O/CST",
+		"":             "O/CST",
+	} {
+		proc := fixture(t, "<CRT>1</CRT>", crt)
+
+		got, err := danfe.SituationTitle(proc)
+		if err != nil {
+			t.Fatalf("SituationTitle: %v", err)
+		}
+		if got != want {
+			t.Errorf("emitter with %q: title %q, want %q", crt, got, want)
+		}
+	}
+
+	text := pdfText(t, render(t, fixture(t, "<CRT>1</CRT>", "<CRT>3</CRT>"), danfe.NoMark))
+	wantText(t, text, "O/CST")
+	if strings.Contains(text, "CSOSN") {
+		t.Error("the DANFE of an emitter of the normal regime has a CSOSN column")
+	}
 }
 
 func TestRenderCancelled(t *testing.T) {
