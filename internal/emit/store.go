@@ -88,12 +88,14 @@ const (
 )
 
 // Result is what the worker learned about a note. Status, CStat, Message,
-// NextTryAt and Stuck always replace the stored ones (Status is ignored when the
-// account is blocked); empty Protocol, Recibo and XMLs keep the stored ones,
-// except that a note going to verificando drops its receipt: it is asked by
-// key from then on, and a 217 sends it again with a new lot. Attempts is the note's attempts as the claim returned them: it fences the
-// write, so a worker that overran its lease does not overwrite the worker
-// that claimed the note after it.
+// NextTryAt and Stuck always replace the stored ones (Status is ignored
+// when the account is blocked). Empty Protocol, Recibo and XMLs keep the
+// stored ones, except that a note going to verificando drops its receipt:
+// it is asked by key from then on, and a 217 sends it again with a new lot.
+//
+// Attempts is the note's attempts as the claim returned them. It fences the
+// write: a worker that overran its lease does not overwrite the worker that
+// claimed the note after it.
 type Result struct {
 	Status      Status
 	CStat       string
