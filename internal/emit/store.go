@@ -272,22 +272,27 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 	return nfe, created, nil
 }
 
-// Claim takes the next thing to send, one at a time per account: a note
-// or an event (a cancellation). It locks the emitters row of an account
-// that is not blocked and has something due, the one whose oldest due item
-// has waited longest, so a busy account does not starve the others;
-// accounts another transaction holds are skipped. Inside it:
+// Claim takes the next thing to send: a note or an event (a cancellation).
+// It locks the emitters row of an account that has something due, the one
+// whose oldest due item has waited longest, so a busy account does not
+// starve the others; accounts another transaction holds are skipped. Inside
+// it:
 //
 //   - A note in enviando or verificando holds the account: it is taken
 //     when due and not stuck, and otherwise nothing is (a stuck one waits
 //     for Retry).
-//   - With none, an event in the queue holds the account in the same way,
-//     from the request until its final answer: a due one is taken, and
-//     while any waits for its next try no note leaves the queue. A
-//     cancellation and a note of one account are never at SEFAZ together.
+//   - With none, the events in the queue hold the notes of the account,
+//     from the request until their final answer: a due event is taken, and
+//     while any event waits no note leaves the queue. So a cancellation and
+//     a note of one account are never at SEFAZ together. Two cancellations
+//     of different notes of the account can be: each is claimed on its
+//     own, and they touch nothing in common.
 //   - With neither, the oldest due note in the queue gets the next number
 //     reserved (série, number, a random cNF, the key and issued_at now) and
 //     becomes enviando.
+//
+// A blocked account sends no note, in the queue or in flight, since its
+// numbering is in doubt; its cancellations go on, as they use no number.
 //
 // The attempts and claim_seq of what was taken go up, next_try_at moves to
 // now + lease, and the claim commits before returning, so no transaction
@@ -301,7 +306,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	CROSS JOIN LATERAL (
 		SELECT MIN(w.next_try_at) AS due FROM (
 			SELECT n.next_try_at FROM emit_nfes n
-			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND (
+			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND e.blocked_reason = '' AND (
 				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
 				OR (n.status = 'na_fila'
 					AND NOT EXISTS (
@@ -319,7 +324,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))
 		) w
 	) d
-	WHERE e.blocked_reason = '' AND d.due IS NOT NULL
+	WHERE d.due IS NOT NULL
 	ORDER BY d.due, e.account_id
 	LIMIT 1
 	FOR UPDATE OF e SKIP LOCKED`
@@ -394,8 +399,9 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 		switch {
 		case err == nil:
 			// A note in doubt holds the account, even stuck: it may have
-			// been authorized, and then its number is used.
-			if flying.Stuck || flying.NextTryAt.After(now) {
+			// been authorized, and then its number is used. In a blocked
+			// account it is not taken either.
+			if flying.Stuck || flying.NextTryAt.After(now) || emitter.BlockedReason != "" {
 				return nil
 			}
 			if err := tx.GetContext(ctx, &row, qt, flying.ID, now.Add(lease), now); err != nil {
@@ -433,6 +439,10 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 				return nil
 			case !errors.Is(err, sql.ErrNoRows):
 				return fmt.Errorf("querying the events in the queue: %w", db.Map(err))
+			}
+
+			if emitter.BlockedReason != "" {
+				return nil
 			}
 
 			var id string

@@ -620,3 +620,37 @@ func TestWorkerCheckCancelledNotStuck(t *testing.T) {
 		t.Errorf("note = %s stuck %v attempts %d, want cancelada, not stuck, at the last attempt", got.Status, got.Stuck, got.Attempts)
 	}
 }
+
+// TestWorkerCancelBlockedAccount: the block stops the numbering, not the
+// cancellation of a note already authorized. The queue stays where it is.
+func TestWorkerCancelBlockedAccount(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", res: authorized()},
+		step{method: "Cancelar", event: registered()},
+	)
+	n := w.cancelling(t)
+	queued := w.queue(t, "pedido-2")
+	if _, err := w.db.Exec(`UPDATE emitters SET blocked_reason = 'numeração incerta' WHERE account_id = $1`, w.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	if !w.run(t) {
+		t.Fatal("run: the cancellation of a blocked account was not taken")
+	}
+	if got := w.get(t, n.ID); got.Status != emit.StatusCancelled {
+		t.Errorf("note = %s, want cancelada", got.Status)
+	}
+	if e := w.events(t, n)[0]; e.Status != emit.EventRegistered {
+		t.Errorf("event = %s, want homologado", e.Status)
+	}
+
+	w.now = w.now.Add(time.Hour)
+	if w.run(t) {
+		t.Error("a note left the queue of a blocked account")
+	}
+	if got := w.get(t, queued.ID); got.Status != emit.StatusQueued || got.Numero != nil {
+		t.Errorf("queued note = %s numero %v, want na_fila without number", got.Status, got.Numero)
+	}
+	wantCalls(t, w, "Autorizar", "Cancelar")
+}
