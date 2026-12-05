@@ -91,6 +91,18 @@ emitir)
 		expect 200 "$status"
 	done
 	jq -r 'if .key then "chave \(.key)" else empty end' "$body"
+
+	# Sem estado final, diz por que parou de acompanhar e como continuar.
+	situacao=$(jq -r .status "$body")
+	if [ "$(jq -r .stuck "$body")" = true ]; then
+		msg=$(jq -r '.last_message // ""' "$body")
+		echo "nota parada${msg:+: $msg}; veja com: nfe.sh ver $conta $id"
+	else
+		case $situacao in
+		autorizada | rejeitada | denegada | cancelada) ;;
+		*) echo "ainda $situacao depois de 60 s; acompanhe com: nfe.sh ver $conta $id" ;;
+		esac
+	fi
 	;;
 
 ver)
