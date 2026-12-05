@@ -385,7 +385,7 @@ func TestExampleJSONSameAsDfe(t *testing.T) {
 	}
 }
 
-// authorize takes the queued note of tn through the worker's steps, as
+// authorize takes the next queued note through the worker's steps, as
 // authorized with the given proc.
 func (a *api) authorize(proc []byte) {
 	a.t.Helper()
