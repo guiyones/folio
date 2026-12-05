@@ -94,6 +94,15 @@ go run ./cmd/folio nfe consultar --pfx cert.pfx --xml out/<chave>-assinada.xml
 
 `consultar` pergunta à SEFAZ pela nota assinada, no ambiente do `tpAmb` dela, e grava o `-proc.xml` se ela estiver autorizada ou denegada. Rode-o sempre que um envio ficar sem resposta, antes de tentar de novo.
 
+### Gerar o DANFE de uma NF-e autorizada
+
+```sh
+go run ./cmd/folio nfe pdf --proc out/<chave>-proc.xml                # grava out/<chave>.pdf
+go run ./cmd/folio nfe pdf --proc out/<chave>-proc.xml --cancelada    # com a marca CANCELADA
+```
+
+`pdf` desenha o DANFE a partir do `-proc.xml` que `emitir` ou `consultar` gravou; não usa o certificado nem fala com a SEFAZ. Sem `--out`, o PDF fica ao lado do proc, com o nome `<chave>.pdf`. Nota de homologação sai com a marca SEM VALOR FISCAL. O comando não sabe se a nota foi cancelada depois: para o DANFE de uma nota cancelada, passe `--cancelada`. Nota denegada não tem DANFE.
+
 ### Emitir pela API (homologação)
 
 Preparação, uma vez só. `FOLIO_DB_URL`, `FOLIO_CERT_KEY` e os quatro `FOLIO_RESPTEC_*` precisam estar no `mise.local.toml`.
