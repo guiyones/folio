@@ -674,3 +674,18 @@ func TestManualCiencia(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestScanDisabled409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.upload(tn.account, t0.AddDate(1, 0, 0))
+	if err := a.accounts.SetScanEnabled(context.Background(), tn.account.ID, false); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	r := a.post("/v1/accounts/"+tn.account.ID.String()+"/scan", tn.key)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "a consulta da conta está desligada" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+}

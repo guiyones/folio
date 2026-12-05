@@ -116,6 +116,8 @@ func (s *server) RequestScan(ctx context.Context, req gen.RequestScanRequestObje
 	switch err := s.Accounts.CanScan(ctx, a, now); {
 	case errors.Is(err, account.ErrPaused):
 		return conflict(account.ErrPaused.Error()), nil
+	case errors.Is(err, account.ErrScanDisabled):
+		return conflict(account.ErrScanDisabled.Error()), nil
 	case errors.Is(err, account.ErrNoCertificate):
 		return conflict(account.ErrNoCertificate.Error()), nil
 	case errors.Is(err, account.ErrTooSoon):
