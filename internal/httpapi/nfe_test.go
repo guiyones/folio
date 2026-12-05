@@ -169,11 +169,23 @@ func TestCreateNFeSameKeyOtherBody409(t *testing.T) {
 	a := setup(t)
 	tn := a.tenant("cadim", cnpj)
 	a.withEmitter(tn.account)
-	a.queued(tn, "pedido-1")
+	first := a.queued(tn, "pedido-1")
 
 	r := a.postNFe(tn.account, tn.key, "pedido-1", nota(t, "outra referência", nil))
 	if r.status != http.StatusConflict || r.errorMessage(t) != "esta Idempotency-Key já foi usada com outro conteúdo" {
 		t.Errorf("status = %d %s", r.status, r.body)
+	}
+
+	// The refused request left the first note as it was, and no other.
+	var got nfeView
+	a.get(nfePath(tn.account, "/"+first.ID), tn.key).json(t, &got)
+	if !reflect.DeepEqual(got, first) {
+		t.Errorf("first note = %+v, want %+v", got, first)
+	}
+	var list nfeList
+	a.get(nfePath(tn.account, ""), tn.key).json(t, &list)
+	if len(list.Items) != 1 || list.Items[0].ID != first.ID {
+		t.Errorf("notes of the account = %+v, want only %s", list.Items, first.ID)
 	}
 }
 
