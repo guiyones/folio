@@ -795,3 +795,121 @@ func TestWorkerRecordsAfterCancel(t *testing.T) {
 		t.Errorf("note = %s message %q, want verificando with the transport message", got.Status, got.LastMessage)
 	}
 }
+
+func TestWorkerDialMessageHidesDetail(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t)
+	w.worker.Dial = func(*dfe.Certificate, dfe.Env, int) (emit.SEFAZ, error) {
+		return nil, errors.New("x509: certificate signed by unknown authority")
+	}
+	n := w.queue(t, "pedido-1")
+
+	w.run(t)
+	got := w.get(t, n.ID)
+	if got.LastMessage != "falha ao preparar a conexão com a SEFAZ" || got.Status != emit.StatusSending || got.SignedXML != nil ||
+		!got.NextTryAt.Equal(w.now.Add(time.Minute)) {
+		t.Errorf("note = %s message %q next %v, want enviando, the fixed message and +1min", got.Status, got.LastMessage, got.NextTryAt)
+	}
+}
+
+func TestWorkerCertExpired(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t)
+	n := w.queue(t, "pedido-1")
+	w.now = w.now.AddDate(1, 0, 1) // the certificate of setupWorker lasts a year
+
+	w.run(t)
+	got := w.get(t, n.ID)
+	if got.LastMessage != "certificado vencido" || got.Status != emit.StatusSending || got.SignedXML != nil {
+		t.Errorf("note = %s message %q signed %d bytes, want enviando, the fixed message and nothing signed", got.Status,
+			got.LastMessage, len(got.SignedXML))
+	}
+	if len(w.sefaz.calls) != 0 {
+		t.Errorf("SEFAZ called: %v", w.sefaz.methods())
+	}
+}
+
+// TestWorkerDuplicateChecksByKey: 204 says SEFAZ already has a note with
+// this key. The note is not rejected: its protocol comes from the consulta.
+func TestWorkerDuplicateChecksByKey(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", res: outcome(dfe.OutcomeDuplicate, "204", "Rejeição: Duplicidade de NF-e")},
+		step{method: "ConsultaProtocolo", res: authorized()},
+	)
+	n := w.queue(t, "pedido-1")
+
+	w.run(t)
+	mid := w.get(t, n.ID)
+	if mid.Status != emit.StatusChecking || mid.LastCStat != "204" || mid.Numero == nil {
+		t.Fatalf("after 204 = %s cstat %q numero %v, want verificando 204 with the number", mid.Status, mid.LastCStat, mid.Numero)
+	}
+	if e := w.emitter(t); e.NextNumber != 7 {
+		t.Errorf("next_number after 204 = %d, want 7", e.NextNumber)
+	}
+
+	w.runDue(t, n.ID)
+	wantAuthorized(t, w, n.ID)
+	wantCalls(t, w, "Autorizar", "ConsultaProtocolo")
+}
+
+// TestWorkerConsultaOtherKeepsChecking: a consulta that neither finds the
+// protocol nor says the note is unknown leaves it in verificando.
+func TestWorkerConsultaOtherKeepsChecking(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", err: errors.New("context deadline exceeded")},
+		step{method: "ConsultaProtocolo", res: outcome(dfe.OutcomeUnavailable, "108", "Serviço Paralisado Momentaneamente")},
+		step{method: "ConsultaProtocolo", res: outcome(dfe.OutcomeRejected, "226", "Rejeição: Código da UF do Emitente diverge da UF autorizadora")},
+		step{method: "ConsultaProtocolo", res: authorized()},
+	)
+	n := w.queue(t, "pedido-1")
+
+	w.run(t)
+	for _, cStat := range []string{"108", "226"} {
+		w.runDue(t, n.ID)
+		if got := w.get(t, n.ID); got.Status != emit.StatusChecking || got.LastCStat != cStat || got.Numero == nil {
+			t.Fatalf("after the consulta %s = %s cstat %q numero %v, want verificando with the number", cStat, got.Status, got.LastCStat, got.Numero)
+		}
+	}
+	w.runDue(t, n.ID)
+	wantAuthorized(t, w, n.ID)
+	wantCalls(t, w, "Autorizar", "ConsultaProtocolo", "ConsultaProtocolo", "ConsultaProtocolo")
+}
+
+// TestWorkerLoop: Loop sends every note that is due in one pass, without
+// waiting a tick between them, and returns when its context is done.
+func TestWorkerLoop(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", res: authorized()},
+		step{method: "Autorizar", res: authorized()},
+	)
+	first := w.queue(t, "pedido-1")
+	second := w.queue(t, "pedido-2")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.worker.Loop(ctx, time.Hour) // only the first pass runs
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for w.sefaz.left() > 0 || w.get(t, second.ID).Status != emit.StatusAuthorized {
+		if time.Now().After(deadline) {
+			t.Fatalf("the loop did not send both notes: calls %v", w.sefaz.methods())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	wantAuthorized(t, w, first.ID)
+	wantAuthorized(t, w, second.ID)
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop did not stop when its context was done")
+	}
+}
