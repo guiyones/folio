@@ -880,7 +880,7 @@ folio/
 2. Baixe o PDF dessa nota com `nfe.sh pdf`.
    Esperado: a marca `CANCELADA` aparece no DANFE.
 3. Tente cancelar outra nota com a justificativa `erro`.
-   Esperado: a recusa diz que a justificativa precisa ter pelo menos 15 caracteres, e a nota continua autorizada.
+   Esperado: a recusa diz que a justificativa precisa ter de 15 a 255 caracteres, e a nota continua autorizada.
 4. Tente cancelar de novo a nota do passo 1.
    Esperado: a mensagem diz que só nota autorizada pode ser cancelada.
 5. Controle: emita uma nota nova.
