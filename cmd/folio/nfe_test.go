@@ -17,6 +17,7 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
+	"github.com/guiyones/folio/internal/danfe"
 )
 
 // nfeArgs prepares a test certificate, the example emitter and the given
@@ -868,6 +869,32 @@ func TestNfePDFDefaultOut(t *testing.T) {
 	}
 	if data := mustRead(t, filepath.Join(dir, "4126.pdf")); !bytes.HasPrefix(data, []byte("%PDF-1.4")) {
 		t.Errorf("file starts with %.20q", data)
+	}
+}
+
+// TestNfePDFCancelled checks that --cancelada stamps the DANFE: the mark is
+// the only difference from the PDF drawn without the flag.
+func TestNfePDFCancelled(t *testing.T) {
+	dir := t.TempDir()
+	plain, stamped := filepath.Join(dir, "plain.pdf"), filepath.Join(dir, "stamped.pdf")
+
+	if err := nfe(context.Background(), []string{"pdf", "--proc", procFixture, "--out", plain}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("nfe pdf: %v", err)
+	}
+	var out bytes.Buffer
+	if err := nfe(context.Background(), []string{"pdf", "--proc", procFixture, "--out", stamped, "--cancelada"}, &out); err != nil {
+		t.Fatalf("nfe pdf --cancelada: %v\n%s", err, out.String())
+	}
+
+	want, err := danfe.Render(mustRead(t, procFixture), danfe.Cancelled)
+	if err != nil {
+		t.Fatalf("rendering: %v", err)
+	}
+	if !bytes.Equal(mustRead(t, stamped), want) {
+		t.Error("--cancelada: the PDF is not the DANFE with the mark CANCELADA")
+	}
+	if bytes.Equal(mustRead(t, stamped), mustRead(t, plain)) {
+		t.Error("--cancelada: the PDF is the same as without the flag")
 	}
 }
 

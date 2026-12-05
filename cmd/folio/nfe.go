@@ -32,9 +32,9 @@ const (
 	nfeUsage = "uso: folio nfe <montar|emitir> --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]\n" +
 		"     folio nfe emitir --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
 		"     folio nfe consultar --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
-		"     folio nfe pdf --proc out/<chave>-proc.xml [--out out/<chave>.pdf]\n" +
+		"     folio nfe pdf --proc out/<chave>-proc.xml [--out out/<chave>.pdf] [--cancelada]\n" +
 		"montar assina a nota sem enviar; emitir assina e autoriza na SEFAZ (com --xml, reenvia a nota já assinada, com a mesma chave);\n" +
-		"consultar pergunta à SEFAZ pela nota já assinada; pdf desenha o DANFE da nota autorizada"
+		"consultar pergunta à SEFAZ pela nota já assinada; pdf desenha o DANFE da nota autorizada (com --cancelada, com a marca CANCELADA)"
 
 	// pendingTries is how many times emitir asks for the lot result.
 	pendingTries = 5
@@ -420,13 +420,15 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 }
 
 // danfePDF draws the DANFE of the -proc.xml that emitir or consultar wrote.
-// It needs neither the certificate nor SEFAZ. Without --out the PDF goes
+// It needs neither the certificate nor SEFAZ, so it cannot know the note was
+// cancelled: --cancelada says so and stamps the DANFE. Without --out the PDF goes
 // beside the proc: <chave>-proc.xml gives <chave>.pdf.
 func danfePDF(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("nfe pdf", flag.ContinueOnError)
 	flags.SetOutput(out)
 	procPath := flags.String("proc", "", "XML autorizado, out/<chave>-proc.xml (obrigatório)")
 	outPath := flags.String("out", "", "arquivo PDF a gravar (padrão: ao lado do --proc, <chave>.pdf)")
+	cancelled := flags.Bool("cancelada", false, "desenha o DANFE com a marca CANCELADA, para a nota que foi cancelada depois de autorizada")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil // Parse already printed the options
@@ -442,7 +444,11 @@ func danfePDF(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("lendo %s: %w", filepath.Base(*procPath), err)
 	}
-	pdf, err := danfe.Render(proc, danfe.NoMark)
+	mark := danfe.NoMark
+	if *cancelled {
+		mark = danfe.Cancelled
+	}
+	pdf, err := danfe.Render(proc, mark)
 	if err != nil {
 		return fmt.Errorf("%s não é o -proc.xml de uma nota autorizada: %w", filepath.Base(*procPath), err)
 	}
