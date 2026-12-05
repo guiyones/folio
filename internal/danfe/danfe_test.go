@@ -181,6 +181,16 @@ func wantText(t *testing.T, text string, subs ...string) {
 	}
 }
 
+// wantCount checks how many times sub shows in text. The name a note of
+// homologação gives its recipient ends with the words of the mark, so only
+// the count tells that the mark was stamped too.
+func wantCount(t *testing.T, text, sub string, want int) {
+	t.Helper()
+	if got := strings.Count(text, sub); got != want {
+		t.Errorf("the text has %q %d times, want %d", sub, got, want)
+	}
+}
+
 // =============================================================================
 
 func TestRenderQpdf(t *testing.T) {
@@ -207,9 +217,9 @@ func TestRenderText(t *testing.T) {
 		"P001", "Panela de aluminio 20cm", "76151000", "5102", "2,0000", "10,0000", "20,00",
 		"Simples Nacional",
 	)
-	if strings.Contains(text, "CANCELADA") {
-		t.Error("a note that was not cancelled has the CANCELADA mark")
-	}
+	// Once in the name of the recipient and once as the mark.
+	wantCount(t, text, "SEM VALOR FISCAL", 2)
+	wantCount(t, text, "CANCELADA", 0)
 	if got := pages(t, b); got != "1" {
 		t.Errorf("pages = %s, want 1", got)
 	}
@@ -253,6 +263,12 @@ func TestRenderLongNote(t *testing.T) {
 		t.Fatalf("pdftotext gave %d sheets", len(sheets))
 	}
 	wantText(t, sheets[1], "Comercial Exemplo Ltda", "DANFE", "CHAVE DE ACESSO", "CÓDIGO")
+
+	// The mark is stamped on every sheet. The first also has the words in
+	// the name of the recipient; the second has no recipient, so there they
+	// can only be the mark.
+	wantCount(t, sheets[0], "SEM VALOR FISCAL", 2)
+	wantCount(t, sheets[1], "SEM VALOR FISCAL", 1)
 	for _, only := range []string{"CÁLCULO DO IMPOSTO", "DADOS ADICIONAIS", "TRANSPORTADOR", "RECEBEMOS DE"} {
 		if !strings.Contains(sheets[0], only) {
 			t.Errorf("sheet 1 does not have %q", only)
@@ -460,7 +476,15 @@ func TestRenderCancelled(t *testing.T) {
 	t.Parallel()
 	proc, _ := buildProc(t, notaPath, dfe.Homologation)
 
-	wantText(t, pdfText(t, render(t, proc, danfe.Cancelled)), "CANCELADA", "SEM VALOR FISCAL")
+	text := pdfText(t, render(t, proc, danfe.Cancelled))
+	wantCount(t, text, "CANCELADA", 1)
+	wantCount(t, text, "SEM VALOR FISCAL", 2)
+
+	// In production the only mark is the one of the cancellation.
+	proc, _ = buildProc(t, notaPath, dfe.Production)
+	text = pdfText(t, render(t, proc, danfe.Cancelled))
+	wantCount(t, text, "CANCELADA", 1)
+	wantCount(t, text, "SEM VALOR FISCAL", 0)
 }
 
 // TestRenderBarcodeReads draws the first sheet as an image and reads the
