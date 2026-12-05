@@ -118,11 +118,14 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	res.Attempts = n.Attempts
 	res.NextTryAt = w.Now().Add(wait(n.Attempts))
 	res.Stuck = stuck(n, res.Status)
+	switch err := w.record(ctx, n, res, log); {
+	case errors.Is(err, ErrLost):
+		return true, nil
+	case err != nil:
+		return true, fmt.Errorf("note %s: %w", n.ID, err)
+	}
 	if res.Stuck && res.Numbering != Block {
 		log.Error("nota parada", "message", res.Message)
-	}
-	if err := w.record(ctx, n, res, log); err != nil && !errors.Is(err, ErrLost) {
-		return true, fmt.Errorf("note %s: %w", n.ID, err)
 	}
 	return true, nil
 }

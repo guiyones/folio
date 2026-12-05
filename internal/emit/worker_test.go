@@ -582,3 +582,63 @@ func TestWorkerLostLease(t *testing.T) {
 		t.Errorf("next_number = %d, want 7", e.NextNumber)
 	}
 }
+
+// TestWorkerStuckLoggedAfterRecord: "nota parada" is what Record stored. A
+// worker that lost the lease on its last attempt stored nothing, so it does
+// not say the note is stuck.
+func TestWorkerStuckLoggedAfterRecord(t *testing.T) {
+	t.Parallel()
+	down := errors.New("connection refused")
+
+	// last leaves the note in verificando, one claim away from the last
+	// attempt, and returns what the worker logs from then on.
+	last := func(t *testing.T, w *wfix) (emit.NFe, *bytes.Buffer) {
+		n := w.queue(t, "pedido-1")
+		w.run(t)
+		if _, err := w.db.Exec(`UPDATE emit_nfes SET attempts = $2 WHERE id = $1`, n.ID.String(), emit.MaxAttempts-1); err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		var logs bytes.Buffer
+		w.worker.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		return n, &logs
+	}
+
+	t.Run("recorded", func(t *testing.T) {
+		t.Parallel()
+		w := setupWorker(t,
+			step{method: "Autorizar", err: down},
+			step{method: "ConsultaProtocolo", err: down},
+		)
+		n, logs := last(t, w)
+
+		w.runDue(t, n.ID)
+		if got := w.get(t, n.ID); !got.Stuck {
+			t.Fatalf("note stuck %v attempts %d, want stuck", got.Stuck, got.Attempts)
+		}
+		if !bytes.Contains(logs.Bytes(), []byte("nota parada")) {
+			t.Errorf("log without \"nota parada\":\n%s", logs)
+		}
+	})
+
+	t.Run("lost", func(t *testing.T) {
+		t.Parallel()
+		var w *wfix
+		w = setupWorker(t,
+			step{method: "Autorizar", err: down},
+			step{method: "ConsultaProtocolo", err: down, check: func([]byte) {
+				if _, ok, err := w.st.Claim(context.Background(), w.now.Add(emit.Lease+time.Second), emit.Lease); err != nil || !ok {
+					t.Errorf("second claim: ok %v, %v", ok, err)
+				}
+			}},
+		)
+		n, logs := last(t, w)
+
+		w.runDue(t, n.ID)
+		if got := w.get(t, n.ID); got.Stuck {
+			t.Fatalf("the late worker's result was stored: stuck with attempts %d", got.Attempts)
+		}
+		if bytes.Contains(logs.Bytes(), []byte("nota parada")) {
+			t.Errorf("log says \"nota parada\" for a result that was dropped:\n%s", logs)
+		}
+	})
+}
