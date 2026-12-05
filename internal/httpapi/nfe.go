@@ -113,8 +113,10 @@ func (s *server) GetNFePDF(ctx context.Context, req gen.GetNFePDFRequestObject) 
 	if err != nil {
 		return nil, fmt.Errorf("getnfepdf: nfeID[%s]: %w", n.ID, err)
 	}
+	disposition := fmt.Sprintf(`inline; filename="%s.pdf"`, n.Key)
 	return gen.GetNFePDF200ApplicationpdfResponse{
 		Body:          bytes.NewReader(pdf),
+		Headers:       gen.GetNFePDF200ResponseHeaders{ContentDisposition: &disposition},
 		ContentLength: int64(len(pdf)),
 	}, nil
 }

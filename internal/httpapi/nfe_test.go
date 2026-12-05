@@ -439,6 +439,17 @@ func TestGetNFePDF(t *testing.T) {
 	if got := r.header.Get("Content-Length"); got != strconv.Itoa(len(r.body)) {
 		t.Errorf("authorized: Content-Length = %q, body has %d bytes", got, len(r.body))
 	}
+	// The key the worker reserved names the file the browser saves.
+	var view struct {
+		Key string `json:"key"`
+	}
+	a.get(nfePath(tn.account, "/"+n.ID), tn.key).json(t, &view)
+	if len(view.Key) != 44 {
+		t.Fatalf("authorized: key = %q", view.Key)
+	}
+	if got, want := r.header.Get("Content-Disposition"), `inline; filename="`+view.Key+`.pdf"`; got != want {
+		t.Errorf("authorized: Content-Disposition = %q, want %q", got, want)
+	}
 
 	authorized := r.body
 

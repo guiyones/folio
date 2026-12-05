@@ -365,6 +365,11 @@ paths:
       responses:
         "200":
           description: O DANFE; o de uma nota cancelada sai com a marca CANCELADA
+          headers:
+            Content-Disposition:
+              description: 'inline; filename="<chave>.pdf": abre no navegador e, ao salvar, o arquivo leva a chave da nota'
+              schema:
+                type: string
           content:
             application/pdf:
               schema:
