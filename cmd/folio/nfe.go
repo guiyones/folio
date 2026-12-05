@@ -158,7 +158,7 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 	// The signed note is kept before anything is sent, so "consultar" can
 	// settle a send that got no answer.
 	name := filepath.Join(*outDir, built.Key+"-assinada.xml")
-	if err := writeXML(name, signed); err != nil {
+	if err := writePrivate(name, signed); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "chave %s\n%s\n", built.Key, name)
@@ -323,7 +323,7 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 // writes the file again.
 func writeProc(r dfe.AuthResult, key, pfxPath, signedName, state string, out io.Writer) error {
 	proc := filepath.Join(filepath.Dir(signedName), key+"-proc.xml")
-	if err := writeXML(proc, r.ProcXML); err != nil {
+	if err := writePrivate(proc, r.ProcXML); err != nil {
 		fmt.Fprintf(out, "a nota está %s, mas o -proc.xml não foi gravado; para recuperá-lo, consulte:\n  %s\n", state, consultarCmd(pfxPath, signedName))
 		return err
 	}
@@ -458,17 +458,17 @@ func danfePDF(args []string, out io.Writer) error {
 		base := strings.TrimSuffix(filepath.Base(*procPath), ".xml")
 		name = filepath.Join(filepath.Dir(*procPath), strings.TrimSuffix(base, "-proc")+".pdf")
 	}
-	if err := writeXML(name, pdf); err != nil {
+	if err := writePrivate(name, pdf); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, name)
 	return nil
 }
 
-// writeXML writes data to name, creating its folder if needed. Both are
+// writePrivate writes data to name, creating its folder if needed. Both are
 // private to the user: a signed note, and the DANFE drawn from it, carry
 // the client's data.
-func writeXML(name string, data []byte) error {
+func writePrivate(name string, data []byte) error {
 	dir := filepath.Dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("criando %s: %w", dir, err)
