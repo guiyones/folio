@@ -1,10 +1,10 @@
-package danfe_test
+package barcode_test
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/guiyones/folio/internal/danfe"
+	"github.com/guiyones/folio/internal/platform/barcode"
 )
 
 // modules writes the bars as text: "1" is a bar module and "0" a space.
@@ -23,7 +23,7 @@ func modules(bars []bool) string {
 func TestCode128CKnown(t *testing.T) {
 	t.Parallel()
 
-	bars, err := danfe.Code128C("12")
+	bars, err := barcode.Code128C("12")
 	if err != nil {
 		t.Fatalf("Code128C: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestCode128CKnown(t *testing.T) {
 	// The 44 digits of an access key are 22 data symbols: with Start C and
 	// the checksum that is 24 symbols of 11 modules, plus the 13 of Stop.
 	key := "41261211222333000181550010000001231123456780"
-	bars, err = danfe.Code128C(key)
+	bars, err = barcode.Code128C(key)
 	if err != nil {
 		t.Fatalf("Code128C(key): %v", err)
 	}
@@ -51,7 +51,7 @@ func TestCode128COdd(t *testing.T) {
 	t.Parallel()
 
 	for _, digits := range []string{"", "1", "123", "1a", "12 4"} {
-		if _, err := danfe.Code128C(digits); err == nil {
+		if _, err := barcode.Code128C(digits); err == nil {
 			t.Errorf("Code128C(%q): expected an error", digits)
 		}
 	}
@@ -64,7 +64,7 @@ func TestCode128Patterns(t *testing.T) {
 	t.Parallel()
 
 	seen := make(map[string]int)
-	for value, p := range danfe.Patterns {
+	for value, p := range barcode.Patterns {
 		if len(p) != 6 {
 			t.Errorf("pattern %d: %q has %d widths, want 6", value, p, len(p))
 			continue

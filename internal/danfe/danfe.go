@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/guiyones/folio/internal/platform/barcode"
 	"github.com/guiyones/folio/internal/platform/pdf"
 )
 
@@ -161,7 +162,7 @@ func Render(proc []byte, mark Mark) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("danfe: %w", err)
 	}
-	bars, err := Code128C(n.key)
+	bars, err := barcode.Code128C(n.key)
 	if err != nil {
 		return nil, fmt.Errorf("danfe: %w", err)
 	}

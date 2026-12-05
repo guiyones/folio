@@ -1,4 +1,6 @@
-package danfe
+// Package barcode encodes barcodes as modules, the bars and spaces a
+// drawing turns into rectangles.
+package barcode
 
 import (
 	"errors"
