@@ -232,8 +232,14 @@ func emitente(ctx context.Context, accounts *account.Store, emitters *emit.Store
 	if args.path == "" {
 		return errors.New("--emitente é obrigatório")
 	}
+	if args.serie < 0 || args.serie > 999 {
+		return errors.New("--serie vai de 0 a 999")
+	}
 	if args.next < 1 {
 		return errors.New("--proximo é obrigatório e começa em 1")
+	}
+	if args.next > emit.MaxNumber {
+		return fmt.Errorf("--proximo vai de 1 a %d", emit.MaxNumber)
 	}
 
 	raw, err := os.ReadFile(args.path)
