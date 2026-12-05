@@ -255,3 +255,44 @@ func TestPutEmitterSerieUsedUp(t *testing.T) {
 		t.Errorf("put back on the série used up: err = %v, want %q", err, msg)
 	}
 }
+
+// TestPutEmitterAndScan: the scan flag is written with the emitter, and a
+// refused emitter leaves the flag as it was.
+func TestPutEmitterAndScan(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	accounts := account.NewStore(f.db)
+	scan := func() bool {
+		t.Helper()
+		a, err := accounts.ByID(ctx, f.acc.ID)
+		if err != nil {
+			t.Fatalf("by id: %v", err)
+		}
+		return a.ScanEnabled
+	}
+
+	if err := f.st.PutEmitterAndScan(ctx, f.acc, emitter(), 1, 9, false, now); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if e := f.emitter(t); e.NextNumber != 9 || scan() {
+		t.Errorf("next %d scan %v, want 9 and false", e.NextNumber, scan())
+	}
+
+	c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+	err := f.st.PutEmitterAndScan(ctx, f.acc, emitter(), 2, 1, true, now)
+	var inFlight *emit.NoteInFlightError
+	if !errors.As(err, &inFlight) {
+		t.Fatalf("put with note %s in flight: err = %v, want NoteInFlightError", c.NFe.ID, err)
+	}
+	if scan() {
+		t.Error("the refused emitter turned the scan on")
+	}
+
+	if err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, 9, now); err != nil {
+		t.Fatalf("put without the flag: %v", err)
+	}
+	if scan() {
+		t.Error("PutEmitter changed the scan flag")
+	}
+}

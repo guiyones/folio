@@ -372,3 +372,24 @@ func TestClaimSkipsScanDisabled(t *testing.T) {
 		t.Errorf("unknown account: err = %v, want ErrNotFound", err)
 	}
 }
+
+func TestCreateNoScan(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := account.NewStore(db)
+	ctx := context.Background()
+
+	na := newAccount(newClient(t, db, "cadim"))
+	na.NoScan = true
+	a, err := st.Create(ctx, na, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	stored, err := st.ByID(ctx, a.ID)
+	if err != nil {
+		t.Fatalf("by id: %v", err)
+	}
+	if a.ScanEnabled || stored.ScanEnabled {
+		t.Errorf("ScanEnabled = %v returned, %v stored; want false", a.ScanEnabled, stored.ScanEnabled)
+	}
+}

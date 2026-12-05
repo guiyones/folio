@@ -47,12 +47,14 @@ type Account struct {
 
 // NewAccount is what is needed to register an account for an API client.
 // StartNSU is where the scan starts; 0 brings everything SEFAZ still keeps.
+// NoScan creates the account with the scan off (it only issues notes).
 type NewAccount struct {
 	Name     string
 	CNPJ     string
 	UF       int
 	Env      dfe.Env
 	StartNSU int64
+	NoScan   bool
 	ClientID uuid.UUID
 }
 

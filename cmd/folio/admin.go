@@ -138,15 +138,11 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 			UF:       *uf,
 			Env:      dfe.Env(*env),
 			StartNSU: *nsu,
+			NoScan:   !*consulta,
 			ClientID: id,
 		}, now)
 		if err != nil {
 			return err
-		}
-		if !*consulta {
-			if err := accounts.SetScanEnabled(ctx, a.ID, false); err != nil {
-				return err
-			}
 		}
 		fmt.Fprintf(out, "conta %s criada: %s\n", a.Name, a.ID)
 
@@ -253,7 +249,11 @@ func emitente(ctx context.Context, accounts *account.Store, emitters *emit.Store
 	if err != nil {
 		return err
 	}
-	if err := emitters.PutEmitter(ctx, a, d, args.serie, args.next, now); err != nil {
+	put := func() error { return emitters.PutEmitter(ctx, a, d, args.serie, args.next, now) }
+	if args.scanSet {
+		put = func() error { return emitters.PutEmitterAndScan(ctx, a, d, args.serie, args.next, args.scan, now) }
+	}
+	if err := put(); err != nil {
 		// A refused numbering is the operator's to fix: only the reason.
 		var inFlight *emit.NoteInFlightError
 		var used *emit.NumberUsedError
@@ -264,11 +264,6 @@ func emitente(ctx context.Context, accounts *account.Store, emitters *emit.Store
 			return used
 		}
 		return err
-	}
-	if args.scanSet {
-		if err := accounts.SetScanEnabled(ctx, id, args.scan); err != nil {
-			return err
-		}
 	}
 	fmt.Fprintf(out, "emitente gravado: série %d, próximo número %d\n", args.serie, args.next)
 	return nil

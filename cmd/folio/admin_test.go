@@ -65,11 +65,23 @@ func TestAdminFlow(t *testing.T) {
 }
 
 func TestAdminEmitente(t *testing.T) {
-	_, url := dbtest.NewWithURL(t)
+	conn, url := dbtest.NewWithURL(t)
 	t.Setenv("FOLIO_DB_URL", url)
 
 	client := idRE.FindString(run(t, "client-create", "--name", "cadim"))
 	acc := idRE.FindString(run(t, "account-create", "--client", client, "--name", "Franquia", "--cnpj", "11222333000181", "--uf", "41", "--env", "2", "--consulta=false"))
+
+	scan := func() bool {
+		t.Helper()
+		var on bool
+		if err := conn.Get(&on, `SELECT scan_enabled FROM accounts WHERE id = $1`, acc); err != nil {
+			t.Fatalf("scan_enabled: %v", err)
+		}
+		return on
+	}
+	if scan() {
+		t.Error("account-create --consulta=false left the scan on")
+	}
 
 	path := t.TempDir() + "/emitente.json"
 	const data = `{"name":"Franquia Ltda","fantasy":"Franquia","ie":"1234567890","crt":1,
@@ -81,6 +93,18 @@ func TestAdminEmitente(t *testing.T) {
 	got := run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "1", "--proximo", "57")
 	if want := "emitente gravado: série 1, próximo número 57\n"; got != want {
 		t.Errorf("emitente = %q, want %q", got, want)
+	}
+
+	if scan() {
+		t.Error("emitente without --consulta turned the scan on")
+	}
+	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "1", "--proximo", "57", "--consulta")
+	if !scan() {
+		t.Error("emitente --consulta left the scan off")
+	}
+	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "1", "--proximo", "57", "--consulta=false")
+	if scan() {
+		t.Error("emitente --consulta=false left the scan on")
 	}
 
 	var out bytes.Buffer

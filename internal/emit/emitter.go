@@ -48,6 +48,18 @@ func NewStore(db *sqlx.DB) *Store {
 // a NumberUsedError. The check and the write share one transaction with the
 // emitters row locked, so no Claim reserves a number in between.
 func (s *Store) PutEmitter(ctx context.Context, a account.Account, d dfe.Emitter, serie int, next int64, now time.Time) error {
+	return s.putEmitter(ctx, a, d, serie, next, nil, now)
+}
+
+// PutEmitterAndScan is PutEmitter that also turns the scan of the account
+// on or off, in the same transaction: a refused emitter leaves the flag as
+// it was.
+func (s *Store) PutEmitterAndScan(ctx context.Context, a account.Account, d dfe.Emitter, serie int, next int64, scan bool, now time.Time) error {
+	return s.putEmitter(ctx, a, d, serie, next, &scan, now)
+}
+
+// putEmitter writes the emitter and, when scan is not nil, the scan flag.
+func (s *Store) putEmitter(ctx context.Context, a account.Account, d dfe.Emitter, serie int, next int64, scan *bool, now time.Time) error {
 	if code, ok := dfe.UFCode(d.Address.UF); !ok || code != a.UF {
 		return fmt.Errorf("put emitter: %w: a UF %q não é a da conta (%d)", ErrInvalid, d.Address.UF, a.UF)
 	}
@@ -89,6 +101,9 @@ func (s *Store) PutEmitter(ctx context.Context, a account.Account, d dfe.Emitter
 
 		if _, err := tx.ExecContext(ctx, qu, a.ID.String(), string(data), serie, next, now); err != nil {
 			return mapErr(err)
+		}
+		if scan != nil {
+			return account.SetScanEnabledTx(ctx, tx, a.ID, *scan)
 		}
 		return nil
 	})
