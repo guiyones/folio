@@ -106,16 +106,15 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	n := c.NFe
 	log := w.Log.With("nfe", n.ID, "account", n.AccountID, "attempts", n.Attempts)
 
-	r := w.step(ctx, c, now, log)
-	if r.lost {
+	res, err := w.step(ctx, c, now, log)
+	switch {
+	case errors.Is(err, ErrLost):
 		return true, nil
-	}
-	if r.err != nil {
-		return true, fmt.Errorf("note %s: %w", n.ID, r.err)
+	case err != nil:
+		return true, fmt.Errorf("note %s: %w", n.ID, err)
 	}
 
 	// The wait counts from the answer, not from the claim.
-	res := r.result
 	res.Attempts = n.Attempts
 	res.NextTryAt = w.Now().Add(wait(n.Attempts))
 	res.Stuck = stuck(n, res.Status)
@@ -128,31 +127,24 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	return true, nil
 }
 
-// outcome is how one step ended: a Result to record, a lost lease (already
-// logged), or an error of folio itself.
-type outcome struct {
-	result Result
-	lost   bool
-	err    error
-}
-
 // step does the work of one claim and says what to record; RunOnce sets
-// the wait, the fence and stuck.
-func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.Logger) outcome {
+// the wait, the fence and stuck. The error is ErrLost when the lease was
+// lost on the way (already logged), or what went wrong with folio itself.
+func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.Logger) (Result, error) {
 	n, a := c.NFe, c.Account
 
 	cert, problem, err := w.certificate(ctx, a, now, log)
 	if err != nil {
-		return outcome{err: err}
+		return Result{}, err
 	}
 	if problem != "" {
-		return outcome{result: Result{Status: n.Status, Message: problem}}
+		return Result{Status: n.Status, Message: problem}, nil
 	}
 
 	sefaz, err := w.Dial(cert, a.Env, a.UF)
 	if err != nil {
 		log.Error("building sefaz client", "err", err)
-		return outcome{result: Result{Status: n.Status, Message: msgDial}}
+		return Result{Status: n.Status, Message: msgDial}, nil
 	}
 	if cl, ok := sefaz.(interface{ CloseIdleConnections() }); ok {
 		defer cl.CloseIdleConnections()
@@ -162,7 +154,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 	if len(signed) == 0 {
 		if signed, err = w.sign(c, cert); err != nil {
 			log.Error("building the note", "err", err)
-			return outcome{result: Result{Status: n.Status, Message: msgBuild}}
+			return Result{Status: n.Status, Message: msgBuild}, nil
 		}
 
 		// The signed XML is stored before it is sent: from then on the
@@ -172,20 +164,17 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 			NextTryAt: n.NextTryAt, Stuck: stuck(n, n.Status), Attempts: n.Attempts,
 		}
 		if err := w.record(ctx, n, keep, log); err != nil {
-			if errors.Is(err, ErrLost) {
-				return outcome{lost: true}
-			}
-			return outcome{err: err}
+			return Result{}, err
 		}
 	}
 
 	switch {
 	case n.Status == StatusChecking:
-		return outcome{result: w.check(ctx, sefaz, signed, n, log)}
+		return w.check(ctx, sefaz, signed, n, log), nil
 	case n.Recibo != "":
-		return outcome{result: w.retrieve(ctx, sefaz, signed, n, log)}
+		return w.retrieve(ctx, sefaz, signed, n, log), nil
 	default:
-		return outcome{result: w.send(ctx, sefaz, signed, n, log)}
+		return w.send(ctx, sefaz, signed, n, log), nil
 	}
 }
 
