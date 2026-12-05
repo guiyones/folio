@@ -2,7 +2,7 @@
 *.pfx
 *.p12
 .env
-mise.local.toml
+mise.local.toml*
 
 # Saída do folio consulta.
 out/
