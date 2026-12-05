@@ -12,7 +12,6 @@ import (
 	"uuid"
 
 	"github.com/guiyones/folio/dfe"
-	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/platform/db"
 	"github.com/jmoiron/sqlx"
 )
@@ -66,11 +65,11 @@ type NFe struct {
 	UpdatedAt   time.Time
 }
 
-// Claimed is a note the worker took, with what it needs to build it.
+// Claimed is a note the worker took, with the emitter as the claim read it
+// under the lock.
 type Claimed struct {
 	NFe     NFe
 	Emitter Emitter
-	Account account.Account
 }
 
 // Numbering is what a Result does to the numbering of the account.
@@ -302,16 +301,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	if err != nil {
 		return Claimed{}, false, fmt.Errorf("claim: %w", err)
 	}
-	if !found {
-		return Claimed{}, false, nil
-	}
-
-	// The whole account is read after the commit; what the claim used of it
-	// (CNPJ and UF, read under the lock) never changes.
-	if c.Account, err = account.NewStore(s.db).ByID(ctx, c.NFe.AccountID); err != nil {
-		return Claimed{}, false, fmt.Errorf("claim: %w", err)
-	}
-	return c, true, nil
+	return c, found, nil
 }
 
 // Record stores what the worker learned about the note id, with the

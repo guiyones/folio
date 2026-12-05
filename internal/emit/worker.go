@@ -134,7 +134,14 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 // the wait, the fence and stuck. The error is ErrLost when the lease was
 // lost on the way (already logged), or what went wrong with folio itself.
 func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.Logger) (Result, error) {
-	n, a := c.NFe, c.Account
+	n := c.NFe
+
+	// The account is read after the claim committed; what the claim used
+	// of it (CNPJ and UF, read under the lock) never changes.
+	a, err := w.Accounts.ByID(ctx, n.AccountID)
+	if err != nil {
+		return Result{}, err
+	}
 
 	cert, problem, err := w.certificate(ctx, a, now, log)
 	if err != nil {
@@ -155,7 +162,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 
 	signed := n.SignedXML
 	if len(signed) == 0 {
-		if signed, err = w.sign(c, cert); err != nil {
+		if signed, err = w.sign(c, a, cert); err != nil {
 			log.Error("building the note", "err", err)
 			return Result{Status: n.Status, Message: msgBuild}, nil
 		}
@@ -207,7 +214,7 @@ func (w *Worker) certificate(ctx context.Context, a account.Account, now time.Ti
 
 // sign builds the note with what the claim reserved and signs it. A key
 // other than the reserved one is a bug, and the note is not sent.
-func (w *Worker) sign(c Claimed, cert *dfe.Certificate) ([]byte, error) {
+func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) ([]byte, error) {
 	n := c.NFe
 	if n.Serie == nil || n.Numero == nil || n.CNF == nil || n.IssuedAt == nil || n.Key == "" {
 		return nil, fmt.Errorf("a nota não tem a reserva completa: série %v, número %v, cNF %v, emissão %v, chave %q",
@@ -215,7 +222,7 @@ func (w *Worker) sign(c Claimed, cert *dfe.Certificate) ([]byte, error) {
 	}
 
 	built, err := dfe.Build(dfe.Issue{
-		Env:     c.Account.Env,
+		Env:     a.Env,
 		Emitter: c.Emitter.Data,
 		Serie:   *n.Serie,
 		Numero:  int(*n.Numero),

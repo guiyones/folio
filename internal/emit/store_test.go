@@ -135,8 +135,8 @@ func TestClaimReservesNumber(t *testing.T) {
 	if got.Attempts != 1 || !got.NextTryAt.Equal(now.Add(lease)) {
 		t.Errorf("attempts %d next_try_at %v", got.Attempts, got.NextTryAt)
 	}
-	if c.Account.ID != f.acc.ID || c.Emitter.NextNumber != 7 {
-		t.Errorf("claimed account %s emitter %+v", c.Account.ID, c.Emitter)
+	if c.NFe.AccountID != f.acc.ID || c.Emitter.AccountID != f.acc.ID || c.Emitter.NextNumber != 7 {
+		t.Errorf("claimed account %s emitter %+v", c.NFe.AccountID, c.Emitter)
 	}
 	if e := f.emitter(t); e.NextNumber != 7 {
 		t.Errorf("next_number = %d, want 7 until authorized", e.NextNumber)
