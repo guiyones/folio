@@ -23,6 +23,9 @@ const (
 	// MaxAttempts is how many claims a note gets before it is stuck and
 	// waits for an operator (Store.Retry).
 	MaxAttempts = 10
+
+	// recordTimeout bounds a Record, which runs even after a shutdown.
+	recordTimeout = 10 * time.Second
 )
 
 // Backoff is the wait, in minutes, after the attempt of the same index
@@ -92,7 +95,8 @@ func (w *Worker) Loop(ctx context.Context, tick time.Duration) {
 }
 
 // RunOnce claims one note and takes it one step further: it builds and
-// signs it, sends it, or asks SEFAZ about it. ran is false when no note was
+// signs it, sends it, or asks SEFAZ about it. A note that may already be at
+// SEFAZ is asked by key, never sent again blindly. ran is false when no note was
 // due. SEFAZ answers and failures to reach it are recorded on the note and
 // are not errors; err reports what went wrong with folio itself, like the
 // database.
@@ -161,20 +165,11 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 	}
 
 	signed := n.SignedXML
-	if len(signed) == 0 {
+	fresh := len(signed) == 0
+	if fresh {
 		if signed, err = w.sign(c, a, cert); err != nil {
 			log.Error("building the note", "err", err)
 			return Result{Status: n.Status, Message: msgBuild}, nil
-		}
-
-		// The signed XML is stored before it is sent: from then on the
-		// note may exist at SEFAZ, and only this XML matches it.
-		keep := Result{
-			Status: n.Status, CStat: n.LastCStat, Message: n.LastMessage, SignedXML: signed,
-			NextTryAt: n.NextTryAt, Stuck: stuck(n, n.Status), ClaimSeq: n.ClaimSeq,
-		}
-		if err := w.record(ctx, n, keep, log); err != nil {
-			return Result{}, err
 		}
 	}
 
@@ -183,9 +178,43 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 		return w.check(ctx, sefaz, signed, n, log), nil
 	case n.Recibo != "":
 		return w.retrieve(ctx, sefaz, signed, n, log), nil
-	default:
-		return w.send(ctx, sefaz, signed, n, log), nil
+	case !fresh && !notReceived(n.LastCStat):
+		// Signed in an earlier round, and nothing stored says SEFAZ does
+		// not have it: that round may have sent it and lost the answer.
+		// It is asked by key before any resend.
+		return w.check(ctx, sefaz, signed, n, log), nil
 	}
+
+	// What is stored before the send is what a round that never stores
+	// the answer leaves behind. The signed XML, because from then on the
+	// note may exist at SEFAZ, and only this XML matches it. And not the
+	// answer that allowed this send, or the next round would send again
+	// without asking.
+	mark := Result{
+		Status: n.Status, CStat: n.LastCStat, Message: n.LastMessage,
+		NextTryAt: n.NextTryAt, Stuck: stuck(n, n.Status), ClaimSeq: n.ClaimSeq,
+	}
+	if fresh {
+		mark.SignedXML = signed
+	}
+	if notReceived(n.LastCStat) {
+		mark.CStat, mark.Message = "", ""
+	}
+	if err := w.record(ctx, n, mark, log); err != nil {
+		return Result{}, err
+	}
+	return w.send(ctx, sefaz, signed, n, log), nil
+}
+
+// notReceived reports whether cStat, the last answer stored on a note in
+// enviando, says SEFAZ does not have the note: the consulta did not find it
+// (217) or the service refused the lot because it is down (108, 109).
+func notReceived(cStat string) bool {
+	switch cStat {
+	case "217", "108", "109":
+		return true
+	}
+	return false
 }
 
 // certificate opens the account's certificate. problem is the fixed
@@ -305,7 +334,8 @@ func (w *Worker) check(ctx context.Context, sefaz SEFAZ, signed []byte, n NFe, l
 	case dfe.OutcomeAuthorized, dfe.OutcomeDenied:
 		return final(r)
 	case dfe.OutcomeNotFound:
-		// SEFAZ does not have it: send it again, with the same key.
+		// SEFAZ does not have it: the next round sends it again, with the
+		// same key (see notReceived).
 		return Result{Status: StatusSending, CStat: r.CStat, Message: r.Motivo}
 	default:
 		return Result{Status: StatusChecking, CStat: r.CStat, Message: r.Motivo}
@@ -326,7 +356,12 @@ func final(r dfe.AuthResult) Result {
 }
 
 // record stores r. A lost lease is logged at warn and returned as ErrLost.
+// A ctx that is done does not stop it: at shutdown what SEFAZ answered, or
+// that the note may have been sent, is still stored.
 func (w *Worker) record(ctx context.Context, n NFe, r Result, log *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+
 	err := w.Store.Record(ctx, n.ID, r, w.Now())
 	if errors.Is(err, ErrLost) {
 		log.Warn("note claimed again by another run; result dropped", "status", r.Status, "cstat", r.CStat)

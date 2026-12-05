@@ -642,3 +642,156 @@ func TestWorkerStuckLoggedAfterRecord(t *testing.T) {
 		}
 	})
 }
+
+// loseAnswer is a check for a scripted Autorizar: another run claims the
+// note while SEFAZ answers, so the answer is dropped. The note stays in
+// enviando with the signed XML and nothing about what SEFAZ said, as after a
+// crash between the send and the Record.
+func loseAnswer(t *testing.T, w **wfix) func([]byte) {
+	return func([]byte) {
+		f := *w
+		if _, ok, err := f.st.Claim(context.Background(), f.now.Add(emit.Lease+time.Second), emit.Lease); err != nil || !ok {
+			t.Errorf("second claim: ok %v, %v", ok, err)
+		}
+		f.now = f.now.Add(2*emit.Lease + 2*time.Second) // past the lease of that claim
+	}
+}
+
+func wantCalls(t *testing.T, w *wfix, want ...string) {
+	t.Helper()
+	if got := w.sefaz.methods(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("calls = %v, want %v", got, want)
+	}
+	if w.sefaz.left() != 0 {
+		t.Errorf("%d answers left", w.sefaz.left())
+	}
+}
+
+// TestWorkerSentBeforeAsksFirst: a note in enviando signed in an earlier
+// round, with no answer stored, may be at SEFAZ. It is asked by key before
+// any resend: a second Autorizar could be refused as a lot (656, 999) and
+// free the number of a note that was authorized.
+func TestWorkerSentBeforeAsksFirst(t *testing.T) {
+	t.Parallel()
+
+	t.Run("authorized", func(t *testing.T) {
+		t.Parallel()
+		var w *wfix
+		w = setupWorker(t,
+			step{method: "Autorizar", res: authorized(), check: loseAnswer(t, &w)},
+			step{method: "ConsultaProtocolo", res: authorized()},
+		)
+		n := w.queue(t, "pedido-1")
+
+		w.run(t)
+		if mid := w.get(t, n.ID); mid.Status != emit.StatusSending || len(mid.SignedXML) == 0 || mid.LastCStat != "" {
+			t.Fatalf("after the lost answer = %s signed %d bytes cstat %q, want enviando, signed, no answer", mid.Status, len(mid.SignedXML), mid.LastCStat)
+		}
+		w.run(t)
+
+		got := wantAuthorized(t, w, n.ID)
+		wantCalls(t, w, "Autorizar", "ConsultaProtocolo")
+		if k := w.sefaz.calls[1].key; k != got.Key {
+			t.Errorf("consulta of %s, want %s", k, got.Key)
+		}
+		if e := w.emitter(t); e.NextNumber != 8 {
+			t.Errorf("next_number = %d, want 8", e.NextNumber)
+		}
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		t.Parallel()
+		var w *wfix
+		w = setupWorker(t,
+			step{method: "Autorizar", res: authorized(), check: loseAnswer(t, &w)},
+			step{method: "ConsultaProtocolo", res: outcome(dfe.OutcomeNotFound, "217", "NF-e não consta na base de dados da SEFAZ")},
+			step{method: "Autorizar", res: authorized()},
+		)
+		n := w.queue(t, "pedido-1")
+
+		w.run(t)
+		w.run(t)
+		if mid := w.get(t, n.ID); mid.Status != emit.StatusSending || mid.LastCStat != "217" {
+			t.Fatalf("after 217 = %s cstat %q, want enviando 217", mid.Status, mid.LastCStat)
+		}
+		w.runDue(t, n.ID)
+
+		wantAuthorized(t, w, n.ID)
+		wantCalls(t, w, "Autorizar", "ConsultaProtocolo", "Autorizar")
+		if c := w.sefaz.calls; !bytes.Equal(c[0].signed, c[2].signed) {
+			t.Error("the resend is not the XML of the first send")
+		}
+	})
+
+	t.Run("consulta fails", func(t *testing.T) {
+		t.Parallel()
+		var w *wfix
+		w = setupWorker(t,
+			step{method: "Autorizar", res: authorized(), check: loseAnswer(t, &w)},
+			step{method: "ConsultaProtocolo", err: errors.New("connection reset by peer")},
+		)
+		n := w.queue(t, "pedido-1")
+
+		w.run(t)
+		w.run(t)
+		if got := w.get(t, n.ID); got.Status != emit.StatusChecking || got.Numero == nil {
+			t.Errorf("note = %s numero %v, want verificando with the number", got.Status, got.Numero)
+		}
+		wantCalls(t, w, "Autorizar", "ConsultaProtocolo")
+	})
+}
+
+// TestWorkerUnavailableResends: 108 and 109 say SEFAZ did not take the
+// note, so the next round sends it again without asking. That holds for one
+// send only: the answer is forgotten before the resend, and a resend whose
+// answer is lost is asked by key like any other.
+func TestWorkerUnavailableResends(t *testing.T) {
+	t.Parallel()
+	for _, cStat := range []string{"108", "109"} {
+		t.Run(cStat, func(t *testing.T) {
+			t.Parallel()
+			var w *wfix
+			var n emit.NFe
+			w = setupWorker(t,
+				step{method: "Autorizar", res: outcome(dfe.OutcomeUnavailable, cStat, "Serviço Paralisado")},
+				step{method: "Autorizar", res: authorized(), check: func(signed []byte) {
+					var stored string
+					if err := w.db.Get(&stored, `SELECT last_cstat FROM emit_nfes WHERE id = $1`, n.ID.String()); err != nil {
+						t.Errorf("reading last_cstat: %v", err)
+					}
+					if stored != "" {
+						t.Errorf("last_cstat during the resend = %q, want it forgotten", stored)
+					}
+					loseAnswer(t, &w)(signed)
+				}},
+				step{method: "ConsultaProtocolo", res: authorized()},
+			)
+			n = w.queue(t, "pedido-1")
+
+			w.run(t)
+			w.runDue(t, n.ID)
+			w.run(t)
+
+			wantAuthorized(t, w, n.ID)
+			wantCalls(t, w, "Autorizar", "Autorizar", "ConsultaProtocolo")
+		})
+	}
+}
+
+// TestWorkerRecordsAfterCancel: a shutdown while SEFAZ answers still stores
+// what is known. Without it the note would stay in enviando as if nothing
+// had been sent.
+func TestWorkerRecordsAfterCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := setupWorker(t, step{method: "Autorizar", err: context.Canceled, check: func([]byte) { cancel() }})
+	n := w.queue(t, "pedido-1")
+
+	if ran, err := w.worker.RunOnce(ctx); err != nil || !ran {
+		t.Fatalf("run: ran %v, %v", ran, err)
+	}
+	if got := w.get(t, n.ID); got.Status != emit.StatusChecking || got.LastMessage != "falha de comunicação com a SEFAZ" {
+		t.Errorf("note = %s message %q, want verificando with the transport message", got.Status, got.LastMessage)
+	}
+}
