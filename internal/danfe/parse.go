@@ -184,22 +184,17 @@ func parse(proc []byte) (note, error) {
 // =============================================================================
 // How the DANFE writes what the XML carries.
 
-// stamp reads a date and time of the NF-e. The time stays in the offset the
-// XML has, which is the emitter's.
-func stamp(s string) (time.Time, bool) {
-	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
-	return t, err == nil
-}
-
 // dateTime, date and hour write a dhEmi-like value; an empty or unreadable
 // one gives an empty field.
 func dateTime(s string) string { return layout(s, "02/01/2006 15:04:05") }
 func date(s string) string     { return layout(s, "02/01/2006") }
 func hour(s string) string     { return layout(s, "15:04:05") }
 
+// layout writes a date and time of the NF-e in format. The time stays in
+// the offset the XML has, which is the emitter's.
 func layout(s, format string) string {
-	t, ok := stamp(s)
-	if !ok {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
+	if err != nil {
 		return ""
 	}
 	return t.Format(format)
