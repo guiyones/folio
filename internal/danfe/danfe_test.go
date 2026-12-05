@@ -319,6 +319,26 @@ func TestCodeOneLine(t *testing.T) {
 	}
 }
 
+// TestStubOneLine checks that the sentence of the canhoto shrinks to stay
+// in one line with the longest name an emitter can have.
+func TestStubOneLine(t *testing.T) {
+	t.Parallel()
+
+	name := strings.Repeat("Comercio de Utilidades ", 2) + "Exemplo Ltda" // 58 characters
+	proc := fixture(t, "<xNome>Comercial Exemplo Ltda</xNome>", "<xNome>"+name+"</xNome>")
+
+	size, lines, err := danfe.Stub(proc)
+	if err != nil {
+		t.Fatalf("Stub: %v", err)
+	}
+	want := "RECEBEMOS DE " + strings.ToUpper(name) + " OS PRODUTOS E/OU SERVIÇOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO"
+	if len(lines) != 1 || lines[0] != want || size < 4 || size >= 6 {
+		t.Errorf("the canhoto is written in size %v as %q, want one line smaller than 6", size, lines)
+	}
+
+	wantText(t, pdfText(t, render(t, proc, danfe.NoMark)), want)
+}
+
 func TestRenderCancelled(t *testing.T) {
 	t.Parallel()
 	proc, _ := buildProc(t, notaPath, dfe.Homologation)

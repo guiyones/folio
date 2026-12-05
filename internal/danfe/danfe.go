@@ -261,10 +261,9 @@ func (r *renderer) stub(y float64) float64 {
 	boxW := width - stubNFeW
 
 	r.doc.Rect(left, y, boxW, fieldH, stroke)
-	received := "RECEBEMOS DE " + strings.ToUpper(r.n.Emit.XNome) +
-		" OS PRODUTOS E/OU SERVIÇOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO"
-	for i, line := range firstLines(pdf.Wrap(pdf.Helvetica, 6, received, boxW-6), 2) {
-		r.doc.Text(left+3, y+8+7*float64(i), pdf.Helvetica, 6, line)
+	v := received(r.n.Emit.XNome)
+	for i, line := range v.lines {
+		r.doc.Text(left+3, y+8+(v.size+1)*float64(i), pdf.Helvetica, v.size, line)
 	}
 	r.row(left, y+fieldH, boxW,
 		cell{w: 110, label: "DATA DE RECEBIMENTO"},
@@ -285,6 +284,15 @@ func (r *renderer) stub(y float64) float64 {
 	}
 
 	return y + stubH
+}
+
+// received is the sentence of the canhoto, which names the emitter. It
+// shrinks to stay in one line, and only breaks when not even the smallest
+// size holds it.
+func received(emitter string) fitted {
+	s := "RECEBEMOS DE " + strings.ToUpper(emitter) +
+		" OS PRODUTOS E/OU SERVIÇOS CONSTANTES DA NOTA FISCAL ELETRÔNICA INDICADA AO LADO"
+	return fitValue(pdf.Helvetica, 6, s, width-stubNFeW-6, 1, 6)
 }
 
 // header draws the block every sheet starts with: the emitter, the DANFE

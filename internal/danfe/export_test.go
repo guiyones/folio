@@ -34,3 +34,13 @@ func ItemCells(proc []byte) ([][][]string, error) {
 	}
 	return items, nil
 }
+
+// Stub returns how the sentence of the canhoto of the proc is written.
+func Stub(proc []byte) (float64, []string, error) {
+	n, err := parse(proc)
+	if err != nil {
+		return 0, nil, err
+	}
+	v := received(n.Emit.XNome)
+	return v.size, v.lines, nil
+}
