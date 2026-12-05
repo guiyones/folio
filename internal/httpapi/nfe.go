@@ -11,8 +11,8 @@ import (
 	"github.com/guiyones/folio/internal/httpapi/gen"
 )
 
-// CreateNFe checks the note and queues it. Nothing invalid reaches the
-// queue: the worker would only fail on it until the note got stuck.
+// CreateNFe queues the note. The rules of what can be queued are in
+// emit.Queue; here only the request becomes a note.
 func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) (gen.CreateNFeResponseObject, error) {
 	a, found, err := s.ownAccount(ctx, req.Id)
 	if err != nil || !found {
@@ -26,28 +26,15 @@ func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) 
 		return gen.CreateNFe422JSONResponse{Error: "a nota tem problemas", Problems: p}
 	}
 
-	e, err := s.Emit.Emitter(ctx, a.ID)
-	if errors.Is(err, emit.ErrNoEmitter) {
-		return conflict(emit.ErrNoEmitter.Error()), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
 	n, problems := toNote(*req.Body)
 	if problems != nil {
 		return refused(problems), nil
 	}
-	if problems := dfe.Validate(n, e.Data); problems != nil {
-		return refused(problems), nil
-	}
-	_, totals, err := dfe.Compute(n)
-	if err != nil {
-		return refused(dfe.Problems{err.Error()}), nil
-	}
 
-	nfe, _, err := s.Emit.Create(ctx, a.ID, req.Params.IdempotencyKey, req.Body.Reference, n, totals.NFCents, s.Now())
+	nfe, err := s.Emit.Queue(ctx, a.ID, req.Params.IdempotencyKey, req.Body.Reference, n, s.Now())
 	switch {
+	case errors.As(err, &problems):
+		return refused(problems), nil
 	case errors.Is(err, emit.ErrIdemConflict):
 		return conflict(emit.ErrIdemConflict.Error()), nil
 	case errors.Is(err, emit.ErrNoEmitter):

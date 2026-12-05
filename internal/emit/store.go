@@ -124,6 +124,32 @@ type Result struct {
 // or lockAccount), so the writes of one account, and the seq they take,
 // commit in order and a client reading After never skips a change.
 
+// Queue checks the note against the account's emitter and queues it under
+// idemKey. Nothing invalid reaches the queue: the worker would only fail on
+// it until the note got stuck. It returns ErrNoEmitter for an account with
+// no emitter, the dfe.Problems of a note SEFAZ would refuse, and
+// ErrIdemConflict as Create does.
+func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, now time.Time) (NFe, error) {
+	e, err := s.Emitter(ctx, accountID)
+	if err != nil {
+		return NFe{}, fmt.Errorf("queue: %w", err)
+	}
+
+	if problems := dfe.Validate(n, e.Data); problems != nil {
+		return NFe{}, fmt.Errorf("queue: %w", problems)
+	}
+	_, totals, err := dfe.Compute(n)
+	if err != nil {
+		return NFe{}, fmt.Errorf("queue: %w", dfe.Problems{err.Error()})
+	}
+
+	nfe, _, err := s.Create(ctx, accountID, idemKey, reference, n, totals.NFCents, now)
+	if err != nil {
+		return NFe{}, fmt.Errorf("queue: %w", err)
+	}
+	return nfe, nil
+}
+
 // Create queues a note for the account under idemKey. The same key with the
 // same note and reference returns the stored note with created false; with
 // anything different it returns ErrIdemConflict.
