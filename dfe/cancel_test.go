@@ -282,3 +282,35 @@ func TestCancelarNoAuthorizer(t *testing.T) {
 		t.Error("the cancellation went to the Ambiente Nacional")
 	}
 }
+
+// A retEvento about another note, or another kind of event, is not the
+// receipt of the event sent: nothing is wrapped into a procEventoNFe.
+func TestEventReturnOfOtherEvent(t *testing.T) {
+	other := strings.Repeat("9", 44)
+	ok := cancelReturn("128", "135", "Evento registrado e vinculado a NF-e")
+
+	tests := map[string][]byte{
+		"key":  bytes.Replace(ok, []byte("<chNFe>"+key+"</chNFe>"), []byte("<chNFe>"+other+"</chNFe>"), 1),
+		"type": bytes.Replace(ok, []byte("<tpEvento>110111</tpEvento>"), []byte("<tpEvento>210210</tpEvento>"), 1),
+	}
+	for name, ret := range tests {
+		t.Run(name, func(t *testing.T) {
+			if bytes.Equal(ret, ok) {
+				t.Fatal("the answer was not changed")
+			}
+			c, _, _, _ := cancelClient(t, answer(ret))
+
+			r, err := c.Cancelar(context.Background(), cancelRequest())
+			if err == nil {
+				t.Fatalf("cancelar = cStat %s, want an error", r.CStat)
+			}
+			var rej *dfe.RejectedError
+			if errors.As(err, &rej) {
+				t.Errorf("err = %v, must not be a RejectedError: SEFAZ did not refuse the event", err)
+			}
+			if len(r.XML) != 0 {
+				t.Errorf("XML = %s, want none", r.XML)
+			}
+		})
+	}
+}

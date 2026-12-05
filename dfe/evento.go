@@ -106,12 +106,13 @@ func (c *Client) sendEvent(ctx context.Context, url string, e event) (EventResul
 		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento: %w", err)
 	}
 
-	return parseEventReturn(data, signed, e.ok)
+	return parseEventReturn(data, signed, e)
 }
 
-// parseEventReturn reads the retEnvEvento in data, the answer to the signed
-// event. ok lists the cStat that mean registered besides 135.
-func parseEventReturn(data, signed []byte, ok []string) (EventResult, error) {
+// parseEventReturn reads the retEnvEvento in data, the answer to e, sent as
+// signed. A retEvento that registers another note or another type of event
+// is an error and not a refusal: SEFAZ said nothing about e.
+func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	var ret struct {
 		CStat   string `xml:"cStat"`
 		XMotivo string `xml:"xMotivo"`
@@ -119,6 +120,8 @@ func parseEventReturn(data, signed []byte, ok []string) (EventResult, error) {
 			CStat   string `xml:"cStat"`
 			XMotivo string `xml:"xMotivo"`
 			NProt   string `xml:"nProt"`
+			ChNFe   string `xml:"chNFe"`
+			Tipo    string `xml:"tpEvento"`
 		} `xml:"retEvento>infEvento"`
 	}
 	found, err := decodeFirst(data, "retEnvEvento", &ret)
@@ -139,12 +142,19 @@ func parseEventReturn(data, signed []byte, ok []string) (EventResult, error) {
 		Protocol: strings.TrimSpace(ret.Inf.NProt),
 	}
 	switch {
-	case r.CStat == CStatEventoOK, slices.Contains(ok, r.CStat):
+	case r.CStat == CStatEventoOK, slices.Contains(e.ok, r.CStat):
 	case r.CStat == CStatEventoDup:
 		r.Duplicate = true
 		return r, nil
 	default:
 		return EventResult{}, &RejectedError{CStat: r.CStat, Motivo: r.Motivo}
+	}
+
+	if key := strings.TrimSpace(ret.Inf.ChNFe); key != e.key {
+		return EventResult{}, fmt.Errorf("o retEvento é da chave %q, e o evento enviado é da chave %s", key, e.key)
+	}
+	if tipo := strings.TrimSpace(ret.Inf.Tipo); tipo != e.tipo {
+		return EventResult{}, fmt.Errorf("o retEvento é do evento %q, e o enviado é o %s", tipo, e.tipo)
 	}
 
 	retEvento, err := rawElement(data, "retEvento")
