@@ -187,7 +187,7 @@ eventos)
 	status=$(call GET "/v1/accounts/$1/nfe/$2/eventos")
 	expect 200 "$status"
 	printf 'CRIADO\tTIPO\tSITUAÇÃO\tCSTAT\tMOTIVO\tJUSTIFICATIVA\n'
-	jq -r '.items[] | [.created_at, .type, .status, (if .cstat == "" then "-" else .cstat end),
+	jq -r '.items[] | [.created_at, .type, (.status + if .stuck then " (PARADO: folio admin nfe-retry)" else "" end), (if .cstat == "" then "-" else .cstat end),
 		(if .message == "" then "-" else .message end), .justification] | @tsv' "$body"
 	;;
 

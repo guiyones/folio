@@ -161,6 +161,70 @@ func TestHelpIsNotAnError(t *testing.T) {
 	}
 }
 
+// TestAdminNfeRetryEvent: nfe-retry of a note whose cancellation is stuck
+// gives the event a fresh start.
+func TestAdminNfeRetryEvent(t *testing.T) {
+	conn, url := dbtest.NewWithURL(t)
+	t.Setenv("FOLIO_DB_URL", url)
+	ctx := context.Background()
+
+	client := idRE.FindString(run(t, "client-create", "--name", "cadim"))
+	acc := idRE.FindString(run(t, "account-create", "--client", client, "--name", "Franquia", "--cnpj", "11222333000181", "--uf", "41", "--env", "2", "--consulta=false"))
+	run(t, "emitente", "--account", acc, "--emitente", "../../docs/exemplos/emitente.json", "--serie", "1", "--proximo", "1")
+
+	raw, err := os.ReadFile("../../docs/exemplos/nota.json")
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	var n dfe.NoteInput
+	if err := json.Unmarshal(raw, &n); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	st := emit.NewStore(conn)
+	now := time.Now().UTC().Add(-time.Hour)
+	if _, _, err := st.Create(ctx, uuid.MustParse(acc), "pedido-1", "", n, 4825, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	c, ok, err := st.Claim(ctx, now, emit.Lease)
+	if err != nil || !ok {
+		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
+	}
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
+		Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if _, err := st.RequestCancel(ctx, c.NFe.ID, "Pedido emitido em duplicidade por engano", now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	ev, ok, err := st.Claim(ctx, now, emit.Lease)
+	if err != nil || !ok || ev.Event == nil {
+		t.Fatalf("Seeding error: claim ok %v event %v, %v", ok, ev.Event != nil, err)
+	}
+	u := emit.EventUpdate{Status: emit.EventQueued, Message: "falha de comunicação com a SEFAZ", NextTryAt: now, Stuck: true, ClaimSeq: ev.Event.ClaimSeq}
+	if err := st.RecordEvent(ctx, ev.Event.ID, u, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	if out := run(t, "nfe-retry", "--nfe", c.NFe.ID.String()); !strings.Contains(out, "volta para a fila") {
+		t.Errorf("nfe-retry = %q", out)
+	}
+	evs, err := st.Events(ctx, c.NFe.ID)
+	if err != nil || len(evs) != 1 || evs[0].Stuck || evs[0].Attempts != 0 {
+		t.Fatalf("after nfe-retry: events %+v, %v; want one, not stuck, no attempts", evs, err)
+	}
+	again, ok, err := st.Claim(ctx, time.Now().UTC().Add(time.Minute), emit.Lease)
+	if err != nil || !ok || again.Event == nil || again.Event.ID != ev.Event.ID {
+		t.Errorf("claim after nfe-retry: ok %v event %+v, %v", ok, again.Event, err)
+	}
+
+	var out bytes.Buffer
+	if err := admin(ctx, []string{"nfe-retry", "--nfe", c.NFe.ID.String()}, &out); err == nil || err.Error() != "a nota não está parada" {
+		t.Errorf("second nfe-retry: err = %v", err)
+	}
+}
+
 // TestAdminNfeRetry: a stuck note goes back to the queue after nfe-retry,
 // with its attempts zeroed, and the next Claim takes it.
 func TestAdminNfeRetry(t *testing.T) {

@@ -282,8 +282,9 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 //     when due and not stuck, and otherwise nothing is (a stuck one waits
 //     for Retry).
 //   - With none, the events in the queue hold the notes of the account,
-//     from the request until their final answer: a due event is taken, and
-//     while any event waits no note leaves the queue. So a cancellation and
+//     from the request until their final answer: a due event that is not
+//     stuck is taken, and while any event waits, for its next try or stuck
+//     for Retry, no note leaves the queue. So a cancellation and
 //     a note of one account are never at SEFAZ together. Two cancellations
 //     of different notes of the account can be: each is claimed on its
 //     own, and they touch nothing in common.
@@ -318,7 +319,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 			UNION ALL
 			SELECT v.next_try_at FROM emit_events v
 			JOIN emit_nfes n ON n.id = v.nfe_id
-			WHERE n.account_id = e.account_id AND v.status = 'na_fila' AND v.next_try_at <= $1
+			WHERE n.account_id = e.account_id AND v.status = 'na_fila' AND v.next_try_at <= $1 AND NOT v.stuck
 				AND NOT EXISTS (
 					SELECT 1 FROM emit_nfes m
 					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))
@@ -336,13 +337,14 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	ORDER BY created_at, id
 	LIMIT 1`
 
-	// The events in the queue of the account, the due ones first: the
-	// first row says whether there is one to take or one to wait for.
+	// The events in the queue of the account, the ones that can be taken
+	// first: the first row says whether there is one to take or one to
+	// wait for.
 	const qv = `
-	SELECT v.id, v.nfe_id, v.next_try_at FROM emit_events v
+	SELECT v.id, v.nfe_id, v.next_try_at, v.stuck FROM emit_events v
 	JOIN emit_nfes n ON n.id = v.nfe_id
 	WHERE n.account_id = $1 AND v.status = 'na_fila'
-	ORDER BY v.next_try_at, v.created_at, v.id
+	ORDER BY v.stuck, v.next_try_at, v.created_at, v.id
 	LIMIT 1`
 
 	const qvt = `
@@ -413,11 +415,12 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 				ID        string    `db:"id"`
 				NFeID     string    `db:"nfe_id"`
 				NextTryAt time.Time `db:"next_try_at"`
+				Stuck     bool      `db:"stuck"`
 			}
 			err := tx.GetContext(ctx, &pending, qv, er.AccountID)
 			switch {
 			case err == nil:
-				if pending.NextTryAt.After(now) {
+				if pending.Stuck || pending.NextTryAt.After(now) {
 					return nil
 				}
 				var ev dbEvent
@@ -617,23 +620,37 @@ func (s *Store) ForClient(ctx context.Context, clientID, id uuid.UUID) (NFe, err
 }
 
 // Retry gives a stuck note a fresh start: stuck false, attempts 0 and due
-// at now. A note that is not stuck is left alone, with ErrNotStuck: zeroing
-// the attempts of a note in flight would hand it to a second worker.
+// at now. The same goes for the stuck event of the note, the cancellation
+// that used all its attempts. With neither stuck nothing changes and it
+// returns ErrNotStuck: zeroing the attempts of something in flight would
+// hand it to a second worker.
 func (s *Store) Retry(ctx context.Context, id uuid.UUID, now time.Time) error {
-	const q = `
+	const qn = `
 	UPDATE emit_nfes SET
 		stuck = false, attempts = 0, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $2
 	WHERE id = $1 AND stuck`
+
+	const qe = `
+	UPDATE emit_events SET
+		stuck = false, attempts = 0, next_try_at = $2, updated_at = $2
+	WHERE nfe_id = $1 AND status = 'na_fila' AND stuck`
 
 	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		if _, err := lockNote(ctx, tx, id); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, q, id.String(), now)
+		note, err := tx.ExecContext(ctx, qn, id.String(), now)
 		if err != nil {
 			return fmt.Errorf("updating note: %w", db.Map(err))
 		}
-		return db.MustAffect(res, ErrNotStuck)
+		event, err := tx.ExecContext(ctx, qe, id.String(), now)
+		if err != nil {
+			return fmt.Errorf("updating event: %w", db.Map(err))
+		}
+		if db.MustAffect(note, ErrNotStuck) == nil {
+			return nil
+		}
+		return db.MustAffect(event, ErrNotStuck)
 	})
 	if err != nil {
 		return fmt.Errorf("retry: note[%s]: %w", id, err)

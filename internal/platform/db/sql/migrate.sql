@@ -203,3 +203,8 @@ CREATE TABLE emit_events (
 CREATE INDEX emit_events_nfe ON emit_events (nfe_id, created_at);
 
 CREATE UNIQUE INDEX emit_events_pending ON emit_events (nfe_id) WHERE status = 'na_fila';
+
+-- Version: 1.06
+-- Description: Let an event of an issued note be stuck, as a note is
+-- A stuck event used all its attempts and waits for an operator.
+ALTER TABLE emit_events ADD COLUMN stuck BOOLEAN NOT NULL DEFAULT false;

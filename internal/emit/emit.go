@@ -20,7 +20,8 @@ var (
 	// late worker lost it.
 	ErrLost = errors.New("a nota foi pega de novo por outra rodada")
 
-	// ErrNotStuck is returned by Retry for a note that is not stuck.
+	// ErrNotStuck is returned by Retry for a note that is not stuck and
+	// has no stuck event.
 	ErrNotStuck = errors.New("a nota não está parada")
 
 	// ErrNoDANFE is returned by DANFEMark for a note that was never

@@ -744,7 +744,7 @@ components:
             que a SEFAZ não aceita (quebra de linha, emoji), a resposta é 422.
     NFeEvent:
       type: object
-      required: [id, type, status, justification, cstat, message, protocol, created_at, updated_at]
+      required: [id, type, status, justification, cstat, message, protocol, attempts, stuck, created_at, updated_at]
       properties:
         id:
           type: string
@@ -768,6 +768,14 @@ components:
         protocol:
           type: string
           description: Protocolo do evento homologado
+        attempts:
+          type: integer
+          description: Quantas vezes o folio já tentou enviar o evento
+        stuck:
+          type: boolean
+          description: |
+            O evento parou depois de muitas tentativas e espera o suporte. Enquanto
+            isso a nota fica em cancelando e as notas novas da conta ficam na fila.
         created_at:
           type: string
           format: date-time

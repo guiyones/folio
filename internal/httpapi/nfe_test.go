@@ -493,6 +493,8 @@ type eventView struct {
 	Cstat         string `json:"cstat"`
 	Message       string `json:"message"`
 	Protocol      string `json:"protocol"`
+	Attempts      int    `json:"attempts"`
+	Stuck         bool   `json:"stuck"`
 }
 
 // cancel posts the cancellation of the note with the justification.
@@ -590,6 +592,27 @@ func TestCancelNFeAPI202(t *testing.T) {
 	a.get(nfePath(tn.account, "/"+n.ID), tn.key).json(t, &got)
 	if got.Status != "autorizada" {
 		t.Errorf("note = %s after the refusal, want autorizada", got.Status)
+	}
+}
+
+// TestNFeEventsStuck: the API shows how many times folio tried the event
+// and that it stopped trying.
+func TestNFeEventsStuck(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+	if r := a.cancel(tn, tn.key, n.ID, justification); r.status != http.StatusAccepted {
+		t.Fatalf("cancel: status = %d %s", r.status, r.body)
+	}
+	if evs := a.events(tn, n.ID); evs[0].Attempts != 0 || evs[0].Stuck {
+		t.Errorf("event before = %+v, want no attempts, not stuck", evs[0])
+	}
+
+	a.finishCancel(emit.EventUpdate{Status: emit.EventQueued, Message: "falha de comunicação com a SEFAZ", Stuck: true})
+	evs := a.events(tn, n.ID)
+	if evs[0].Status != "na_fila" || evs[0].Attempts != 1 || !evs[0].Stuck || evs[0].Message != "falha de comunicação com a SEFAZ" {
+		t.Errorf("event = %+v, want na_fila, 1 attempt, stuck", evs[0])
 	}
 }
 

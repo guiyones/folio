@@ -166,6 +166,8 @@ func (s *server) ListNFeEvents(ctx context.Context, req gen.ListNFeEventsRequest
 			Cstat:         e.CStat,
 			Message:       e.Message,
 			Protocol:      e.Protocol,
+			Attempts:      e.Attempts,
+			Stuck:         e.Stuck,
 			CreatedAt:     e.CreatedAt,
 			UpdatedAt:     e.UpdatedAt,
 		})

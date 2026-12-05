@@ -518,29 +518,67 @@ func TestWorkerCancelDuplicateStillAuthorized(t *testing.T) {
 	wantCalls(t, w, "Autorizar", "Cancelar", "ConsultaProtocolo", "Cancelar", "ConsultaProtocolo", "Cancelar")
 }
 
-// TestWorkerCancelKeepsTrying: the event has no limit of attempts. Past
-// MaxAttempts it keeps the longest wait.
-func TestWorkerCancelKeepsTrying(t *testing.T) {
+// TestWorkerCancelStuckAfterMax: an event that used all its attempts is
+// stuck, as a note is: it waits for an operator and goes on holding the
+// queue of the account. Retry of its note gives it a fresh start.
+func TestWorkerCancelStuckAfterMax(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	script := []step{{method: "Autorizar", res: authorized()}}
-	for range emit.MaxAttempts + 1 {
+	for range emit.MaxAttempts {
 		script = append(script, step{method: "Cancelar", err: errors.New("i/o timeout")})
 	}
-	script = append(script, step{method: "Cancelar", event: registered()})
+	script = append(script, step{method: "Cancelar", event: registered()}, step{method: "Autorizar", res: authorized()})
 	w := setupWorker(t, script...)
 	n := w.cancelling(t)
 
-	for range emit.MaxAttempts + 1 {
+	// A note that is not stuck, with an event that is not stuck either.
+	if err := w.st.Retry(ctx, n.ID, w.now); !errors.Is(err, emit.ErrNotStuck) {
+		t.Errorf("retry before the event is stuck: %v, want ErrNotStuck", err)
+	}
+
+	for i := range emit.MaxAttempts {
+		if e := w.events(t, n)[0]; e.Stuck {
+			t.Fatalf("event stuck after %d attempts", i)
+		}
 		w.runEvent(t, n)
 	}
 	e := w.events(t, n)[0]
-	if e.Status != emit.EventQueued || e.Attempts != emit.MaxAttempts+1 || !e.NextTryAt.Equal(w.now.Add(15*time.Minute)) {
-		t.Fatalf("event = %s attempts %d next %v (now %v), want na_fila waiting 15 min", e.Status, e.Attempts, e.NextTryAt, w.now)
+	if e.Status != emit.EventQueued || !e.Stuck || e.Attempts != emit.MaxAttempts || e.Message != "falha de comunicação com a SEFAZ" {
+		t.Fatalf("event = %s stuck %v attempts %d message %q, want na_fila, stuck", e.Status, e.Stuck, e.Attempts, e.Message)
 	}
-	w.runEvent(t, n)
+
+	queued := w.queue(t, "pedido-2")
+	w.now = w.now.Add(24 * time.Hour)
+	if w.run(t) {
+		t.Fatal("ran with the event stuck")
+	}
+	if got := w.get(t, n.ID); got.Status != emit.StatusCancelling || got.Stuck {
+		t.Errorf("note = %s stuck %v, want cancelando; only the event is stuck", got.Status, got.Stuck)
+	}
+
+	if err := w.st.Retry(ctx, n.ID, w.now); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	e = w.events(t, n)[0]
+	if e.Stuck || e.Attempts != 0 || !e.NextTryAt.Equal(w.now) || e.Status != emit.EventQueued {
+		t.Fatalf("after retry: event = %s stuck %v attempts %d next %v", e.Status, e.Stuck, e.Attempts, e.NextTryAt)
+	}
+	if err := w.st.Retry(ctx, n.ID, w.now); !errors.Is(err, emit.ErrNotStuck) {
+		t.Errorf("second retry: %v, want ErrNotStuck", err)
+	}
+
+	w.run(t)
 	if got := w.get(t, n.ID); got.Status != emit.StatusCancelled {
 		t.Errorf("note = %s, want cancelada", got.Status)
 	}
+	if e := w.events(t, n)[0]; e.Status != emit.EventRegistered || e.Stuck || e.Attempts != 1 {
+		t.Errorf("event = %s stuck %v attempts %d, want homologado", e.Status, e.Stuck, e.Attempts)
+	}
+
+	// The queue moves again.
+	w.run(t)
+	wantAuthorized(t, w, queued.ID)
 }
 
 // TestWorkerCancelCertProblem: without a usable certificate the event

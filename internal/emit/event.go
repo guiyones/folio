@@ -34,7 +34,8 @@ const (
 // Event is something an account asked SEFAZ to register on an issued note.
 // The only type so far is the cancellation (dfe.EventCancel). CStat and
 // Message are the last answer of SEFAZ, or what folio is waiting for;
-// Protocol and XML (the procEventoNFe) come with the registration.
+// Protocol and XML (the procEventoNFe) come with the registration. A Stuck
+// event used all its attempts and waits for an operator (Store.Retry).
 type Event struct {
 	ID            uuid.UUID
 	NFeID         uuid.UUID
@@ -48,12 +49,13 @@ type Event struct {
 	Attempts      int
 	ClaimSeq      int64
 	NextTryAt     time.Time
+	Stuck         bool
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
 
 // EventUpdate is what the worker learned about an event. Status, CStat,
-// Message and NextTryAt replace the stored ones; empty Protocol and XML
+// Message, NextTryAt and Stuck replace the stored ones; empty Protocol and XML
 // keep them. EventRegistered makes the note cancelada, with CStat and
 // Message as its last answer; EventRefused puts it back in autorizada, as
 // it was; EventQueued leaves it in cancelando until the next try.
@@ -67,6 +69,7 @@ type EventUpdate struct {
 	Protocol  string
 	XML       []byte
 	NextTryAt time.Time
+	Stuck     bool
 	ClaimSeq  int64
 }
 
@@ -180,7 +183,7 @@ func (s *Store) RecordEvent(ctx context.Context, id uuid.UUID, u EventUpdate, no
 		status = $2, cstat = $3, message = $4,
 		protocol = CASE WHEN CAST($5 AS TEXT) = '' THEN protocol ELSE $5 END,
 		xml = COALESCE($6, xml),
-		next_try_at = $7, updated_at = $8
+		next_try_at = $7, stuck = $10, updated_at = $8
 	WHERE id = $1 AND claim_seq = $9 AND status = 'na_fila'
 	RETURNING nfe_id`
 
@@ -201,7 +204,7 @@ func (s *Store) RecordEvent(ctx context.Context, id uuid.UUID, u EventUpdate, no
 		}
 
 		var nfeID string
-		err := tx.GetContext(ctx, &nfeID, qe, id.String(), string(u.Status), u.CStat, u.Message, u.Protocol, u.XML, next, now, u.ClaimSeq)
+		err := tx.GetContext(ctx, &nfeID, qe, id.String(), string(u.Status), u.CStat, u.Message, u.Protocol, u.XML, next, now, u.ClaimSeq, u.Stuck)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return ErrLost
@@ -233,7 +236,7 @@ func (s *Store) RecordEvent(ctx context.Context, id uuid.UUID, u EventUpdate, no
 // =============================================================================
 
 const eventColumns = `id, nfe_id, type, justification, status, cstat, message, protocol, xml,
-	attempts, claim_seq, next_try_at, created_at, updated_at`
+	attempts, claim_seq, next_try_at, stuck, created_at, updated_at`
 
 type dbEvent struct {
 	ID            string    `db:"id"`
@@ -248,6 +251,7 @@ type dbEvent struct {
 	Attempts      int       `db:"attempts"`
 	ClaimSeq      int64     `db:"claim_seq"`
 	NextTryAt     time.Time `db:"next_try_at"`
+	Stuck         bool      `db:"stuck"`
 	CreatedAt     time.Time `db:"created_at"`
 	UpdatedAt     time.Time `db:"updated_at"`
 }
@@ -274,6 +278,7 @@ func (row dbEvent) toEvent() (Event, error) {
 		Attempts:      row.Attempts,
 		ClaimSeq:      row.ClaimSeq,
 		NextTryAt:     row.NextTryAt,
+		Stuck:         row.Stuck,
 		CreatedAt:     row.CreatedAt,
 		UpdatedAt:     row.UpdatedAt,
 	}, nil

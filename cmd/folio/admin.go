@@ -36,7 +36,7 @@ comandos:
   account-resume --account                   retoma a varredura da conta
   cert-upload    --account --pfx             guarda o certificado (senha em FOLIO_PFX_PASSWORD ou no terminal)
   cert-delete    --account                   apaga o certificado da conta
-  nfe-retry      --nfe                       devolve à fila uma NF-e parada (stuck), com as tentativas zeradas
+  nfe-retry      --nfe                       devolve à fila uma NF-e parada (stuck), ou o cancelamento parado dela, com as tentativas zeradas
 
 Todos leem FOLIO_DB_URL; cert-upload também lê FOLIO_CERT_KEY.
 `
@@ -207,7 +207,7 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		case err != nil:
 			return err
 		}
-		fmt.Fprintln(out, "a nota volta para a fila; o envio tenta de novo em até 5 segundos")
+		fmt.Fprintln(out, "a nota, ou o cancelamento dela, volta para a fila; a próxima tentativa sai em até 5 segundos")
 
 	default:
 		fmt.Fprint(out, adminUsage)

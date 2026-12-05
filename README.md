@@ -137,7 +137,7 @@ Só nota `autorizada` pode ser cancelada, e o prazo quem confere é a SEFAZ. Pel
 
 - homologado pela SEFAZ, a nota fica `cancelada` e o PDF passa a sair com a marca CANCELADA (enquanto está em `cancelando`, o PDF sai sem a marca, porque a nota ainda vale);
 - recusado (fora do prazo, por exemplo), a nota volta a `autorizada` e o motivo fica no evento, em `GET /v1/accounts/<conta>/nfe/<nfe>/eventos`;
-- sem resposta da SEFAZ, o folio tenta de novo sozinho, com espera crescente, e a nota continua em `cancelando`.
+- sem resposta da SEFAZ, o folio tenta de novo sozinho, com espera crescente, e a nota continua em `cancelando`. Depois de 10 tentativas o evento para (`stuck` em `/eventos`) e volta para a fila com `go run ./cmd/folio admin nfe-retry --nfe <nfe>`.
 
 Enquanto um cancelamento da conta espera a SEFAZ, as notas novas dessa conta ficam na fila: o folio fala com a SEFAZ uma coisa de cada vez por conta.
 

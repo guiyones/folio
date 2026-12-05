@@ -21,10 +21,8 @@ const (
 	// Lease is how long a claimed note stays with the worker that took it.
 	Lease = 2 * time.Minute
 
-	// MaxAttempts is how many claims a note gets before it is stuck and
-	// waits for an operator (Store.Retry). An event is never stuck: past
-	// MaxAttempts it goes on with the longest wait, and each try is logged
-	// as an error.
+	// MaxAttempts is how many claims a note, or an event, gets before it
+	// is stuck and waits for an operator (Store.Retry).
 	MaxAttempts = 10
 
 	// recordTimeout bounds a Record, which runs even after a shutdown.
@@ -441,7 +439,8 @@ const cStatAlreadyCancelled = "218"
 // cancelada. Refused: the event is recusado, with the reason, and the note
 // is autorizada again. Anything that does not say which of the two happened
 // (no answer, SEFAZ down, a duplicate the consulta does not confirm) leaves
-// the event in the queue for another try after the Backoff. The error is
+// the event in the queue for another try after the Backoff, and stuck once
+// it used MaxAttempts. The error is
 // what went wrong with folio itself; a lost lease is not one.
 func (w *Worker) runEvent(ctx context.Context, n NFe, ev Event, now time.Time) error {
 	log := w.Log.With("event", ev.ID, "nfe", n.ID, "account", n.AccountID, "attempts", ev.Attempts)
@@ -454,6 +453,7 @@ func (w *Worker) runEvent(ctx context.Context, n NFe, ev Event, now time.Time) e
 	// The wait counts from the answer, not from the claim.
 	u.ClaimSeq = ev.ClaimSeq
 	u.NextTryAt = w.Now().Add(wait(ev.Attempts))
+	u.Stuck = u.Status == EventQueued && ev.Attempts >= MaxAttempts
 
 	// As in record: a ctx that is done does not stop it.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
@@ -465,8 +465,8 @@ func (w *Worker) runEvent(ctx context.Context, n NFe, ev Event, now time.Time) e
 	case err != nil:
 		return err
 	}
-	if u.Status == EventQueued && ev.Attempts >= MaxAttempts {
-		log.Error("cancelamento sem resposta", "message", u.Message)
+	if u.Stuck {
+		log.Error("evento parado", "message", u.Message)
 	}
 	return nil
 }
