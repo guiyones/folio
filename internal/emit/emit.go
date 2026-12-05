@@ -36,12 +36,16 @@ func (e *NoteInFlightError) Error() string {
 }
 
 // NumberUsedError is returned by PutEmitter when the next number is not
-// above Numero, the highest number folio already used in Serie.
+// above Numero, the highest number folio already used in Serie. When that
+// is MaxNumber the série has no number left.
 type NumberUsedError struct {
 	Serie  int
 	Numero int64
 }
 
 func (e *NumberUsedError) Error() string {
+	if e.Numero >= MaxNumber {
+		return fmt.Sprintf("a série %d chegou ao último número; troque a série", e.Serie)
+	}
 	return fmt.Sprintf("o número %d da série %d já foi usado pelo folio; o próximo precisa ser %d ou mais", e.Numero, e.Serie, e.Numero+1)
 }

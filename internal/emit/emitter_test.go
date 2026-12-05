@@ -229,3 +229,29 @@ func TestRecordAdvanceOtherSerie(t *testing.T) {
 		t.Errorf("emitter = série %d next %d, want 2 and 1", e.Serie, e.NextNumber)
 	}
 }
+
+// TestPutEmitterSerieUsedUp: a série whose last number folio used has no
+// next number to offer; the operator is told to change the série.
+func TestPutEmitterSerieUsedUp(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	if err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, emit.MaxNumber, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if err := f.st.PutEmitter(ctx, f.acc, emitter(), 2, 1, now); err != nil {
+		t.Fatalf("put on série 2: %v", err)
+	}
+
+	const msg = "a série 1 chegou ao último número; troque a série"
+	err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, emit.MaxNumber, now)
+	var used *emit.NumberUsedError
+	if !errors.As(err, &used) || used.Error() != msg {
+		t.Errorf("put back on the série used up: err = %v, want %q", err, msg)
+	}
+}
