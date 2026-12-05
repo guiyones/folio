@@ -59,14 +59,7 @@ func (s *server) ListNFe(ctx context.Context, req gen.ListNFeRequestObject) (gen
 		return gen.ListNFe404JSONResponse{NotFoundJSONResponse: notFound("conta")}, err
 	}
 
-	after := int64(0)
-	if req.Params.After != nil {
-		after = *req.Params.After
-	}
-	limit := defaultPage
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
-	}
+	after, limit := page(req.Params.After, req.Params.Limit)
 
 	nfes, err := s.Emit.After(ctx, a.ID, after, limit)
 	if err != nil {

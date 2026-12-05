@@ -13,20 +13,26 @@ import (
 // defaultPage is the page size when the client sends no limit.
 const defaultPage = 100
 
+// page returns the cursor and the page size of a list request: from the
+// start and defaultPage when the client sends none.
+func page(after *int64, limit *int) (int64, int) {
+	a, l := int64(0), defaultPage
+	if after != nil {
+		a = *after
+	}
+	if limit != nil {
+		l = *limit
+	}
+	return a, l
+}
+
 func (s *server) ListNotes(ctx context.Context, req gen.ListNotesRequestObject) (gen.ListNotesResponseObject, error) {
 	a, found, err := s.ownAccount(ctx, req.Id)
 	if err != nil || !found {
 		return gen.ListNotes404JSONResponse{NotFoundJSONResponse: notFound("conta")}, err
 	}
 
-	after := int64(0)
-	if req.Params.After != nil {
-		after = *req.Params.After
-	}
-	limit := defaultPage
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
-	}
+	after, limit := page(req.Params.After, req.Params.Limit)
 
 	notes, err := s.Notes.NotesAfter(ctx, a.ID, after, limit)
 	if err != nil {
