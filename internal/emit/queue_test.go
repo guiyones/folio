@@ -81,3 +81,43 @@ func TestQueueNoEmitter(t *testing.T) {
 		t.Errorf("err = %v, want ErrNoEmitter", err)
 	}
 }
+
+// A repeated request gets the stored note even when the note would no
+// longer pass: the emitter may have changed since, and the answer to the
+// same request must not.
+func TestQueueSameKeySkipsValidation(t *testing.T) {
+	t.Parallel()
+	f, n := setupQueue(t)
+	ctx := context.Background()
+
+	first, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "PED-0001", n, now)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+
+	// The operator stores an emitter no note passes with.
+	e := f.emitter(t)
+	e.Data.IE = ""
+	if err := f.st.PutEmitter(ctx, f.acc, e.Data, e.Serie, e.NextNumber, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-2", "", n, now); err == nil {
+		t.Fatalf("Seeding error: a new note passed with the broken emitter")
+	}
+
+	again, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "PED-0001", n, now)
+	if err != nil {
+		t.Fatalf("same request again: %v", err)
+	}
+	if again.ID != first.ID {
+		t.Errorf("again = %s, want %s", again.ID, first.ID)
+	}
+
+	n.NatOp = "DEVOLUCAO"
+	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "PED-0001", n, now); !errors.Is(err, emit.ErrIdemConflict) {
+		t.Errorf("same key, other note: err = %v, want ErrIdemConflict", err)
+	}
+	if got := f.count(t); got != 1 {
+		t.Errorf("rows = %d, want 1", got)
+	}
+}

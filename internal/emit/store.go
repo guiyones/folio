@@ -130,6 +130,31 @@ type Result struct {
 // no emitter, the dfe.Problems of a note SEFAZ would refuse, and
 // ErrIdemConflict as Create does.
 func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, now time.Time) (NFe, error) {
+	body, hash, err := encodeNote(n, reference)
+	if err != nil {
+		return NFe{}, fmt.Errorf("queue: %w", err)
+	}
+
+	// A request that comes again gets the answer of the first time, even
+	// if the emitter changed since and the note would no longer pass.
+	const q = `SELECT ` + nfeColumns + ` FROM emit_nfes WHERE account_id = $1 AND idem_key = $2`
+
+	var row dbNFe
+	err = s.db.GetContext(ctx, &row, q, accountID.String(), idemKey)
+	switch {
+	case err == nil:
+		if !bytes.Equal(row.BodyHash, hash) {
+			return NFe{}, fmt.Errorf("queue: %w", ErrIdemConflict)
+		}
+		nfe, err := row.toNFe()
+		if err != nil {
+			return NFe{}, fmt.Errorf("queue: %w", err)
+		}
+		return nfe, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return NFe{}, fmt.Errorf("queue: querying note of idem_key[%s]: %w", idemKey, db.Map(err))
+	}
+
 	e, err := s.Emitter(ctx, accountID)
 	if err != nil {
 		return NFe{}, fmt.Errorf("queue: %w", err)
@@ -143,24 +168,41 @@ func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, referen
 		return NFe{}, fmt.Errorf("queue: %w", dfe.Problems{err.Error()})
 	}
 
-	nfe, _, err := s.Create(ctx, accountID, idemKey, reference, n, totals.NFCents, now)
+	nfe, _, err := s.create(ctx, accountID, idemKey, reference, body, hash, totals.NFCents, now)
 	if err != nil {
 		return NFe{}, fmt.Errorf("queue: %w", err)
 	}
 	return nfe, nil
 }
 
+// encodeNote returns the note as it is stored and the hash that tells one
+// request under an idempotency key from another.
+func encodeNote(n dfe.NoteInput, reference string) (body, hash []byte, err error) {
+	body, err = json.Marshal(n)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encoding note: %w", err)
+	}
+	sum := sha256.Sum256(append(bytes.Clone(body), reference...))
+	return body, sum[:], nil
+}
+
 // Create queues a note for the account under idemKey. The same key with the
 // same note and reference returns the stored note with created false; with
 // anything different it returns ErrIdemConflict.
 func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, totalCents int64, now time.Time) (NFe, bool, error) {
-	body, err := json.Marshal(n)
+	body, hash, err := encodeNote(n, reference)
 	if err != nil {
-		return NFe{}, false, fmt.Errorf("create: encoding note: %w", err)
+		return NFe{}, false, fmt.Errorf("create: %w", err)
 	}
-	sum := sha256.Sum256(append(body, reference...))
-	hash := sum[:]
+	nfe, created, err := s.create(ctx, accountID, idemKey, reference, body, hash, totalCents, now)
+	if err != nil {
+		return NFe{}, false, fmt.Errorf("create: %w", err)
+	}
+	return nfe, created, nil
+}
 
+// create inserts the encoded note, or finds the one already under idemKey.
+func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, reference string, body, hash []byte, totalCents int64, now time.Time) (NFe, bool, error) {
 	const qi = `
 	INSERT INTO emit_nfes
 		(id, account_id, idem_key, body_hash, reference, request, status, total_cents, next_try_at, seq, created_at, updated_at)
@@ -175,7 +217,7 @@ func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 		row     dbNFe
 		created bool
 	)
-	err = db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		if err := lockAccount(ctx, tx, accountID); err != nil {
 			return err
 		}
@@ -199,12 +241,12 @@ func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 		return nil
 	})
 	if err != nil {
-		return NFe{}, false, fmt.Errorf("create: %w", err)
+		return NFe{}, false, err
 	}
 
 	nfe, err := row.toNFe()
 	if err != nil {
-		return NFe{}, false, fmt.Errorf("create: %w", err)
+		return NFe{}, false, err
 	}
 	return nfe, created, nil
 }
