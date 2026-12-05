@@ -193,3 +193,62 @@ func TestAdminNfeRetry(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminEmitenteNumbering: emitente refuses to move the numbering under a
+// note in flight or back to a number folio used, and the operator reads only
+// the reason.
+func TestAdminEmitenteNumbering(t *testing.T) {
+	conn, url := dbtest.NewWithURL(t)
+	t.Setenv("FOLIO_DB_URL", url)
+	ctx := context.Background()
+
+	client := idRE.FindString(run(t, "client-create", "--name", "cadim"))
+	acc := idRE.FindString(run(t, "account-create", "--client", client, "--name", "Franquia", "--cnpj", "11222333000181", "--uf", "41", "--env", "2"))
+	emitente := func(serie, proximo string) error {
+		return admin(ctx, []string{"emitente", "--account", acc, "--emitente", "../../docs/exemplos/emitente.json",
+			"--serie", serie, "--proximo", proximo}, &bytes.Buffer{})
+	}
+	if err := emitente("1", "57"); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	raw, err := os.ReadFile("../../docs/exemplos/nota.json")
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	var n dfe.NoteInput
+	if err := json.Unmarshal(raw, &n); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	st := emit.NewStore(conn)
+	now := time.Now().UTC()
+	if _, _, err := st.Create(ctx, uuid.MustParse(acc), "pedido-1", "", n, 4825, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	c, ok, err := st.Claim(ctx, now, emit.Lease)
+	if err != nil || !ok {
+		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
+	}
+
+	const inFlight = "a nota 57 da série 1 ainda está em andamento; espere ela terminar para trocar série ou número"
+	for _, to := range [][2]string{{"1", "58"}, {"2", "1"}} {
+		if err := emitente(to[0], to[1]); err == nil || err.Error() != inFlight {
+			t.Errorf("emitente série %s próximo %s with a note in flight: err = %v, want %q", to[0], to[1], err, inFlight)
+		}
+	}
+	if err := emitente("1", "57"); err != nil {
+		t.Errorf("emitente with the same numbering: %v", err)
+	}
+
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	const used = "o número 57 da série 1 já foi usado pelo folio; o próximo precisa ser 58 ou mais"
+	if err := emitente("1", "30"); err == nil || err.Error() != used {
+		t.Errorf("emitente back to a used number: err = %v, want %q", err, used)
+	}
+	if err := emitente("1", "60"); err != nil {
+		t.Errorf("emitente ahead of the used numbers: %v", err)
+	}
+}

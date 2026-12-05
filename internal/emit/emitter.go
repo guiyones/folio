@@ -2,6 +2,7 @@ package emit
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,12 @@ func NewStore(db *sqlx.DB) *Store {
 // PutEmitter stores d as the emitter of a, replacing the previous one and
 // clearing any block. The CNPJ is always the account's, and the UF of the
 // address must be the account's.
+//
+// The série and the next number of an existing emitter only change when the
+// numbering is at rest: with a note in enviando or verificando it returns a
+// NoteInFlightError, and with a next number folio already used in the série
+// a NumberUsedError. The check and the write share one transaction with the
+// emitters row locked, so no Claim reserves a number in between.
 func (s *Store) PutEmitter(ctx context.Context, a account.Account, d dfe.Emitter, serie int, next int64, now time.Time) error {
 	if code, ok := dfe.UFCode(d.Address.UF); !ok || code != a.UF {
 		return fmt.Errorf("put emitter: %w: a UF %q não é a da conta (%d)", ErrInvalid, d.Address.UF, a.UF)
@@ -51,7 +58,9 @@ func (s *Store) PutEmitter(ctx context.Context, a account.Account, d dfe.Emitter
 		return fmt.Errorf("put emitter: encoding data: %w", err)
 	}
 
-	const q = `
+	const ql = `SELECT serie, next_number FROM emitters WHERE account_id = $1 FOR UPDATE`
+
+	const qu = `
 	INSERT INTO emitters (account_id, data, serie, next_number, blocked_reason, updated_at)
 	VALUES ($1, CAST($2 AS JSONB), $3, $4, '', $5)
 	ON CONFLICT (account_id) DO UPDATE SET
@@ -61,8 +70,66 @@ func (s *Store) PutEmitter(ctx context.Context, a account.Account, d dfe.Emitter
 		blocked_reason = '',
 		updated_at = EXCLUDED.updated_at`
 
-	if _, err := s.db.ExecContext(ctx, q, a.ID.String(), string(data), serie, next, now); err != nil {
-		return fmt.Errorf("put emitter: %w", mapErr(err))
+	err = db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+		var cur struct {
+			Serie      int   `db:"serie"`
+			NextNumber int64 `db:"next_number"`
+		}
+		err := tx.GetContext(ctx, &cur, ql, a.ID.String())
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// The first emitter of the account: it has no notes yet.
+		case err != nil:
+			return fmt.Errorf("locking emitter: %w", db.Map(err))
+		case cur.Serie != serie || cur.NextNumber != next:
+			if err := numberingAtRest(ctx, tx, a.ID, serie, next); err != nil {
+				return err
+			}
+		}
+
+		if _, err := tx.ExecContext(ctx, qu, a.ID.String(), string(data), serie, next, now); err != nil {
+			return mapErr(err)
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("put emitter: %w", err)
+	}
+	return nil
+}
+
+// numberingAtRest reports why the account's numbering cannot move to serie
+// and next now. The caller holds the lock of the emitters row.
+func numberingAtRest(ctx context.Context, tx *sqlx.Tx, accountID uuid.UUID, serie int, next int64) error {
+	const qf = `
+	SELECT serie, numero FROM emit_nfes
+	WHERE account_id = $1 AND status IN ('enviando', 'verificando')
+	ORDER BY created_at, id
+	LIMIT 1`
+
+	// The same notes as the index emit_nfes_number_used.
+	const qm = `
+	SELECT MAX(numero) FROM emit_nfes
+	WHERE account_id = $1 AND serie = $2 AND status IN ('autorizada', 'denegada', 'cancelando', 'cancelada')`
+
+	var flying struct {
+		Serie  int   `db:"serie"`
+		Numero int64 `db:"numero"`
+	}
+	err := tx.GetContext(ctx, &flying, qf, accountID.String())
+	switch {
+	case err == nil:
+		return &NoteInFlightError{Serie: flying.Serie, Numero: flying.Numero}
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("querying the note in flight: %w", db.Map(err))
+	}
+
+	var used sql.NullInt64
+	if err := tx.GetContext(ctx, &used, qm, accountID.String(), serie); err != nil {
+		return fmt.Errorf("querying the numbers used in série %d: %w", serie, db.Map(err))
+	}
+	if used.Valid && next <= used.Int64 {
+		return &NumberUsedError{Serie: serie, Numero: used.Int64}
 	}
 	return nil
 }

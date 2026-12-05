@@ -254,6 +254,15 @@ func emitente(ctx context.Context, accounts *account.Store, emitters *emit.Store
 		return err
 	}
 	if err := emitters.PutEmitter(ctx, a, d, args.serie, args.next, now); err != nil {
+		// A refused numbering is the operator's to fix: only the reason.
+		var inFlight *emit.NoteInFlightError
+		var used *emit.NumberUsedError
+		switch {
+		case errors.As(err, &inFlight):
+			return inFlight
+		case errors.As(err, &used):
+			return used
+		}
 		return err
 	}
 	if args.scanSet {

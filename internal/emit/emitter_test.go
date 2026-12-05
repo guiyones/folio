@@ -120,3 +120,112 @@ func TestEmitterMissing(t *testing.T) {
 		t.Errorf("err = %v, want ErrNoEmitter", err)
 	}
 }
+
+// TestPutEmitterNoteInFlight: a note in enviando or verificando holds its
+// number, so the série and the next number do not change under it. The
+// emitter data alone may.
+func TestPutEmitterNoteInFlight(t *testing.T) {
+	t.Parallel()
+	const msg = "a nota 7 da série 1 ainda está em andamento; espere ela terminar para trocar série ou número"
+
+	for _, status := range []emit.Status{emit.StatusSending, emit.StatusChecking} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			f := setup(t)
+			ctx := context.Background()
+			c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+			r := emit.Result{Status: status, NextTryAt: now, ClaimSeq: c.NFe.ClaimSeq}
+			if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+				t.Fatalf("Seeding error: %s", err)
+			}
+
+			for _, to := range []struct {
+				serie int
+				next  int64
+			}{{1, 8}, {1, 6}, {2, 1}, {2, 7}} {
+				err := f.st.PutEmitter(ctx, f.acc, emitter(), to.serie, to.next, now)
+				var inFlight *emit.NoteInFlightError
+				if !errors.As(err, &inFlight) || inFlight.Error() != msg {
+					t.Errorf("put série %d next %d: err = %v, want %q", to.serie, to.next, err, msg)
+				}
+			}
+			if e := f.emitter(t); e.Serie != 1 || e.NextNumber != 7 {
+				t.Errorf("emitter = série %d next %d, want 1 and 7", e.Serie, e.NextNumber)
+			}
+
+			d := emitter()
+			d.Fantasy = "Outro Nome"
+			if err := f.st.PutEmitter(ctx, f.acc, d, 1, 7, now); err != nil {
+				t.Fatalf("put with only the data changed: %v", err)
+			}
+			if e := f.emitter(t); e.Data.Fantasy != "Outro Nome" || e.Serie != 1 || e.NextNumber != 7 {
+				t.Errorf("emitter = %q série %d next %d, want the new data on 1 and 7", e.Data.Fantasy, e.Serie, e.NextNumber)
+			}
+		})
+	}
+}
+
+// TestPutEmitterNumberUsed: the next number never goes back to one folio
+// already used in that série; it would only meet a 539 and block the account.
+func TestPutEmitterNumberUsed(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	put := func(serie int, next int64) error {
+		return f.st.PutEmitter(ctx, f.acc, emitter(), serie, next, now)
+	}
+
+	const msg = "o número 7 da série 1 já foi usado pelo folio; o próximo precisa ser 8 ou mais"
+	refused := func(next int64) {
+		t.Helper()
+		err := put(1, next)
+		var used *emit.NumberUsedError
+		if !errors.As(err, &used) || used.Error() != msg {
+			t.Errorf("put série 1 next %d: err = %v, want %q", next, err, msg)
+		}
+	}
+	refused(7)
+	refused(3)
+	if e := f.emitter(t); e.Serie != 1 || e.NextNumber != 8 {
+		t.Errorf("emitter = série %d next %d, want 1 and 8", e.Serie, e.NextNumber)
+	}
+
+	if err := put(1, 30); err != nil {
+		t.Errorf("put ahead of the used numbers: %v", err)
+	}
+	if err := put(2, 1); err != nil {
+		t.Errorf("put on a série without notes: %v", err)
+	}
+	refused(7)
+	if err := put(1, 8); err != nil {
+		t.Errorf("put back on série 1 after the used numbers: %v", err)
+	}
+}
+
+// TestRecordAdvanceOtherSerie: the number of a note of another série says
+// nothing about the next number of the emitter's série.
+func TestRecordAdvanceOtherSerie(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+	if _, err := f.db.Exec(`UPDATE emitters SET serie = 2, next_number = 1 WHERE account_id = $1`, f.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if got := f.get(t, c.NFe.ID); got.Status != emit.StatusAuthorized || *got.Serie != 1 || *got.Numero != 7 {
+		t.Errorf("note = %s série %d numero %d, want autorizada 1/7", got.Status, *got.Serie, *got.Numero)
+	}
+	if e := f.emitter(t); e.Serie != 2 || e.NextNumber != 1 {
+		t.Errorf("emitter = série %d next %d, want 2 and 1", e.Serie, e.NextNumber)
+	}
+}
