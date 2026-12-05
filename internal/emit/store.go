@@ -75,23 +75,21 @@ type Claimed struct {
 
 // Numbering is what a Result does to the numbering of the account.
 // AdvanceNumber moves next_number past the note's number (authorized or
-// denied). ReleaseNumber drops the reservation (série, number, cNF, key,
-// issued_at, signed XML, receipt and attempts) and puts the note back in
-// the queue. Block is ReleaseNumber that also blocks the account's emission
-// with BlockReason.
+// denied). Block drops the reservation (série, number, cNF, key, issued_at,
+// signed XML, receipt and attempts), puts the note back in the queue and
+// blocks the account's emission with BlockReason.
 type Numbering int
 
 // The effects of a Result on the numbering.
 const (
 	KeepNumber Numbering = iota
 	AdvanceNumber
-	ReleaseNumber
 	Block
 )
 
 // Result is what the worker learned about a note. Status, CStat, Message,
 // NextTryAt and Stuck always replace the stored ones (Status is ignored when the
-// number is released); empty Protocol, Recibo and XMLs keep the stored ones,
+// account is blocked); empty Protocol, Recibo and XMLs keep the stored ones,
 // except that a note going to verificando drops its receipt: it is asked by
 // key from then on, and a 217 sends it again with a new lot. Attempts is the note's attempts as the claim returned them: it fences the
 // write, so a worker that overran its lease does not overwrite the worker
@@ -354,7 +352,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			return err
 		}
 
-		if r.Numbering == ReleaseNumber || r.Numbering == Block {
+		if r.Numbering == Block {
 			res, err := tx.ExecContext(ctx, qr, id.String(), r.CStat, r.Message, next, now, r.Attempts)
 			if err != nil {
 				return fmt.Errorf("releasing the number: %w", db.Map(err))
@@ -362,10 +360,8 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			if err := db.MustAffect(res, ErrLost); err != nil {
 				return err
 			}
-			if r.Numbering == Block {
-				if _, err := tx.ExecContext(ctx, qb, accountID, r.BlockReason); err != nil {
-					return fmt.Errorf("blocking the account: %w", db.Map(err))
-				}
+			if _, err := tx.ExecContext(ctx, qb, accountID, r.BlockReason); err != nil {
+				return fmt.Errorf("blocking the account: %w", db.Map(err))
 			}
 			return nil
 		}

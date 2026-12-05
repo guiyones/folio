@@ -119,7 +119,7 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	res.Attempts = n.Attempts
 	res.NextTryAt = w.Now().Add(wait(n.Attempts))
 	res.Stuck = stuck(n, res.Status)
-	if res.Stuck && res.Numbering != ReleaseNumber && res.Numbering != Block {
+	if res.Stuck && res.Numbering != Block {
 		log.Error("nota parada", "message", res.Message)
 	}
 	if err := w.record(ctx, n, res, log); err != nil && !errors.Is(err, ErrLost) {
