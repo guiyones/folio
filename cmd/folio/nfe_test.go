@@ -533,6 +533,26 @@ func TestNfeConsultarWritesProc(t *testing.T) {
 	}
 }
 
+func TestNfeConsultarCancelled(t *testing.T) {
+	pfx, signed := signedFile(t)
+	fakeAuthorizer(t, func(action, key string) []byte {
+		return dfetest.ConsultaResponse("101", "Cancelamento de NF-e homologado", key, dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", "141260000000004"), "")
+	})
+
+	var out bytes.Buffer
+	err := nfe(context.Background(), []string{"consultar", "--pfx", pfx, "--xml", signed}, &out)
+	if err == nil || !strings.Contains(err.Error(), "nota cancelada") {
+		t.Errorf("err = %v, want nota cancelada", err)
+	}
+	if out.String() != "cancelada (101): Cancelamento de NF-e homologado\n" {
+		t.Errorf("out = %q", out.String())
+	}
+	proc := strings.TrimSuffix(signed, "-assinada.xml") + "-proc.xml"
+	if _, err := os.Stat(proc); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the -proc.xml of a cancelled note was written as if authorized (stat err = %v)", err)
+	}
+}
+
 func TestNfeConsultarNotFound(t *testing.T) {
 	pfx, signed := signedFile(t)
 	fakeAuthorizer(t, func(action, key string) []byte {

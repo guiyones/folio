@@ -23,6 +23,7 @@ const (
 	OutcomeNumberUsed                     // 539: número já usado com outra chave
 	OutcomeUnavailable                    // 108, 109: SEFAZ fora do ar
 	OutcomeNotFound                       // 217: a consulta não achou a chave
+	OutcomeCancelled                      // 101, 151: a consulta achou a nota cancelada
 )
 
 // AuthResult is the answer of SEFAZ about one note. CStat and Motivo are the
@@ -30,6 +31,11 @@ const (
 // lookup. At is the dhRecbto of the protNFe. ProcXML is the nfeProc, the
 // signed note followed by the protNFe, only when OutcomeAuthorized or
 // OutcomeDenied.
+//
+// OutcomeCancelled, which only a lookup gives, is the exception: CStat and
+// Motivo are the ones of the lookup (101 or 151), while Protocol, At and
+// ProcXML are the ones of the authorization the note had, when the answer
+// carries its protNFe.
 type AuthResult struct {
 	Outcome                         Outcome
 	CStat, Motivo, Protocol, Recibo string

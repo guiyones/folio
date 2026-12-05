@@ -15,10 +15,7 @@ const actionConsulta = "http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProto
 func TestConsultaProtocolo(t *testing.T) {
 	key, signed := signedNote(t)
 	prot := dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", nProt)
-	// A cancelled note also carries its procEventoNFe, which this lookup ignores.
-	evento := `<procEventoNFe versao="1.00"><evento versao="1.00"><infEvento Id="ID110111` + key + `01">` +
-		`<chNFe>` + key + `</chNFe><tpEvento>110111</tpEvento></infEvento></evento></procEventoNFe>`
-	c, srv := authClient(t, answer(dfetest.ConsultaResponse("101", "Cancelamento de NF-e homologado", key, prot, evento)))
+	c, srv := authClient(t, answer(dfetest.ConsultaResponse("100", "Autorizado o uso da NF-e", key, prot, "")))
 
 	r, err := c.ConsultaProtocolo(context.Background(), signed, key)
 	if err != nil {
@@ -40,6 +37,67 @@ func TestConsultaProtocolo(t *testing.T) {
 		`<nfeDadosMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeConsultaProtocolo4">`+
 			`<consSitNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><tpAmb>2</tpAmb>`+
 			`<xServ>CONSULTAR</xServ><chNFe>`+key+`</chNFe></consSitNFe></nfeDadosMsg>`)
+}
+
+func TestConsultaProtocoloCancelled(t *testing.T) {
+	key, signed := signedNote(t)
+	prot := dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", nProt)
+	// A cancelled note carries the protNFe of its authorization and the
+	// procEventoNFe of the cancellation.
+	evento := `<procEventoNFe versao="1.00"><evento versao="1.00"><infEvento Id="ID110111` + key + `01">` +
+		`<chNFe>` + key + `</chNFe><tpEvento>110111</tpEvento></infEvento></evento></procEventoNFe>`
+
+	tests := []struct {
+		name   string
+		cStat  string
+		motivo string
+	}{
+		{name: "101", cStat: "101", motivo: "Cancelamento de NF-e homologado"},
+		{name: "151-fora-de-prazo", cStat: "151", motivo: "Cancelamento de NF-e homologado fora de prazo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := authClient(t, answer(dfetest.ConsultaResponse(tt.cStat, tt.motivo, key, prot, evento)))
+
+			r, err := c.ConsultaProtocolo(context.Background(), signed, key)
+			if err != nil {
+				t.Fatalf("consulta: %v", err)
+			}
+			if r.Outcome != dfe.OutcomeCancelled || r.CStat != tt.cStat || r.Motivo != tt.motivo {
+				t.Errorf("result = %+v, want cancelled with the status of the lookup", r)
+			}
+			if r.Protocol != nProt || r.At.IsZero() {
+				t.Errorf("result = %+v, want the protocol and time of the authorization", r)
+			}
+			checkProc(t, r.ProcXML, signed, prot)
+		})
+	}
+}
+
+func TestConsultaProtocoloCancelledWithoutProt(t *testing.T) {
+	key, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.ConsultaResponse("101", "Cancelamento de NF-e homologado", key, "", "")))
+
+	r, err := c.ConsultaProtocolo(context.Background(), signed, key)
+	if err != nil {
+		t.Fatalf("consulta: %v", err)
+	}
+	if r.Outcome != dfe.OutcomeCancelled || r.CStat != "101" || r.Protocol != "" || r.ProcXML != nil {
+		t.Errorf("result = %+v, want cancelled without protocol", r)
+	}
+}
+
+func TestConsultaProtocoloCancelledProtOfOtherKey(t *testing.T) {
+	k, signed := signedNote(t)
+	c, _ := authClient(t, answer(dfetest.ConsultaResponse("101", "Cancelamento de NF-e homologado", k, dfetest.ProtNFe(key, "100", "Autorizado o uso da NF-e", nProt), "")))
+
+	r, err := c.ConsultaProtocolo(context.Background(), signed, k)
+	if err == nil || !strings.Contains(err.Error(), key) {
+		t.Errorf("err = %v, want one naming the other key", err)
+	}
+	if r.Outcome != 0 || r.ProcXML != nil {
+		t.Errorf("result = %+v, want none", r)
+	}
 }
 
 func TestConsultaProtocoloCodes(t *testing.T) {

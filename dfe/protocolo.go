@@ -28,10 +28,12 @@ type xmlProt struct {
 }
 
 // ConsultaProtocolo asks the authorizer about the note key, whose signed
-// XML is signed, and returns the result of its protNFe. The events the
-// answer may carry, such as a cancellation, are ignored. A key SEFAZ does
-// not have gives OutcomeNotFound, and 108 and 109 OutcomeUnavailable. Any
-// other answer without protNFe is an error wrapping ErrConsulta.
+// XML is signed, and returns the result of its protNFe. A cancelled note
+// (101 or 151) gives OutcomeCancelled, with the status of the lookup and
+// the protocol and nfeProc of its authorization; the events the answer
+// carries are not read. A key SEFAZ does not have gives OutcomeNotFound,
+// and 108 and 109 OutcomeUnavailable. Any other answer without protNFe is
+// an error wrapping ErrConsulta.
 func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key string) (AuthResult, error) {
 	if c.auth == nil {
 		return AuthResult{}, ErrNoAuthorizer
@@ -66,6 +68,24 @@ func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key strin
 		return AuthResult{}, errors.New("a resposta não tem retConsSitNFe")
 	}
 
+	if cStat := strings.TrimSpace(ret.CStat); isCancelled(cStat) {
+		r := AuthResult{Outcome: OutcomeCancelled, CStat: cStat, Motivo: strings.TrimSpace(ret.XMotivo)}
+		if ret.Prot == nil {
+			return r, nil
+		}
+		// The protNFe is still the one of the authorization (100 or 150):
+		// the cancellation only shows in the status of the lookup.
+		auth, err := protResult(data, nfe, key, *ret.Prot)
+		if err != nil {
+			return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: %w", err)
+		}
+		r.Protocol, r.At = auth.Protocol, auth.At
+		if auth.Outcome == OutcomeAuthorized {
+			r.ProcXML = auth.ProcXML
+		}
+		return r, nil
+	}
+
 	if ret.Prot != nil {
 		r, err := protResult(data, nfe, key, *ret.Prot)
 		if err != nil {
@@ -94,6 +114,18 @@ const (
 	cStatAutorizado          = "100"
 	cStatAutorizadoForaPrazo = "150"
 )
+
+// cStat of the lookup of a cancelled note: on time and late.
+const (
+	cStatCancelado          = "101"
+	cStatCanceladoForaPrazo = "151"
+)
+
+// isCancelled reports whether cStat, of a retConsSitNFe, is of a cancelled
+// note.
+func isCancelled(cStat string) bool {
+	return cStat == cStatCancelado || cStat == cStatCanceladoForaPrazo
+}
 
 // IsAuthorized reports whether cStat, of a protNFe, is of an authorized
 // note.

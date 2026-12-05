@@ -276,7 +276,8 @@ func noAnswer(pfxPath, signedName string) string {
 }
 
 // report prints what the answer means and writes the -proc.xml of an
-// authorized or denied note next to signedName. Everything but an authorized note, and
+// authorized or denied note next to signedName. A cancelled note, which
+// only a lookup finds, gets no -proc.xml. Everything but an authorized note, and
 // the 217 of a lookup (information, not a failure), is an error. pfxPath and
 // signedName go in the commands the messages suggest.
 func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out io.Writer) error {
@@ -301,6 +302,11 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 			return err
 		}
 		return errors.New("nota denegada")
+	case dfe.OutcomeCancelled:
+		// The -proc.xml is not written: on disk it would pass for the one
+		// of a note still valid.
+		fmt.Fprintf(out, "cancelada (%s): %s\n", r.CStat, r.Motivo)
+		return errors.New("nota cancelada")
 	case dfe.OutcomeNumberUsed:
 		return numberUsed(key, pfxPath, signedName, out)
 	case dfe.OutcomeDuplicate:
