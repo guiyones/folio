@@ -14,6 +14,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Font is one of the standard Type1 fonts the writer supports.
@@ -41,8 +42,8 @@ const (
 	objFirstPage
 )
 
-// Doc is a PDF document being drawn. The zero value is not usable; create one
-// with New.
+// Doc is a PDF document being drawn. The zero value is an empty document,
+// the same as the one New returns.
 type Doc struct {
 	pages []*bytes.Buffer
 	gray  float64
@@ -115,13 +116,16 @@ func TextWidth(f Font, size float64, s string) float64 {
 // Wrap breaks s into lines no wider than width, in points. It breaks on
 // white space, so runs of spaces and line breaks collapse into one break; a
 // word wider than the whole line is cut into pieces. A piece always has at
-// least one character, even when width is smaller than that character.
+// least one character, even when width is smaller than that character, so a
+// zero or negative width gives one character per line.
 func Wrap(f Font, size float64, s string, width float64) []string {
 	var lines []string
 	var line string
 
 	for _, word := range strings.Fields(s) {
-		for TextWidth(f, size, word) > width {
+		// The word != "" check matters when width is zero or negative: the
+		// empty rest of a word would still be "wider" than the line.
+		for word != "" && TextWidth(f, size, word) > width {
 			// The word does not fit a line by itself: close the current
 			// line and fill whole lines with pieces of the word.
 			if line != "" {
@@ -257,14 +261,17 @@ func fontObject(f Font) string {
 
 // fit returns how many bytes of word fit in width, always at least one
 // character so that Wrap makes progress.
-func fit(f Font, size float64, word string, width float64) int {
+func fit(f Font, fontSize float64, word string, width float64) int {
 	var n int
-	for i, r := range word {
-		end := i + len(string(r))
-		if n > 0 && TextWidth(f, size, word[:end]) > width {
+	for n < len(word) {
+		// The size comes from the decoder and not from the rune: an invalid
+		// byte decodes to RuneError, which is one byte in the input but three
+		// when encoded again.
+		_, size := utf8.DecodeRuneInString(word[n:])
+		if n > 0 && TextWidth(f, fontSize, word[:n+size]) > width {
 			break
 		}
-		n = end
+		n += size
 	}
 	return n
 }

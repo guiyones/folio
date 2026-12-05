@@ -2,6 +2,9 @@ package pdf_test
 
 import (
 	"bytes"
+	"compress/zlib"
+	"errors"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -229,8 +232,8 @@ func TestEscape(t *testing.T) {
 }
 
 func TestBytesWithoutPages(t *testing.T) {
-	if _, err := pdf.New().Bytes(); err == nil {
-		t.Fatal("got nil, want an error for a document without pages")
+	if _, err := pdf.New().Bytes(); !errors.Is(err, pdf.ErrNoPages) {
+		t.Fatalf("got %v, want %v", err, pdf.ErrNoPages)
 	}
 }
 
@@ -250,5 +253,82 @@ func TestDrawBeforeAddPage(t *testing.T) {
 func TestBytesDeterministic(t *testing.T) {
 	if !bytes.Equal(sampleDoc(t), sampleDoc(t)) {
 		t.Fatal("the same drawing produced different bytes")
+	}
+}
+
+func TestWrapNonPositiveWidth(t *testing.T) {
+	for _, width := range []float64{0, -1} {
+		lines := pdf.Wrap(pdf.Helvetica, 10, "abc de", width)
+
+		// Nothing fits, so every character gets a line of its own.
+		if got := strings.Join(lines, "|"); got != "a|b|c|d|e" {
+			t.Errorf("width %v: got %q", width, got)
+		}
+	}
+}
+
+func TestWrapInvalidUTF8(t *testing.T) {
+	const word = "WWWW\xffW"
+
+	width := pdf.TextWidth(pdf.Helvetica, 10, "WWWWW")
+
+	lines := pdf.Wrap(pdf.Helvetica, 10, word, width)
+	if got := strings.Join(lines, ""); got != word {
+		t.Fatalf("joined lines: got %q, want %q", got, word)
+	}
+	for i, line := range lines {
+		if w := pdf.TextWidth(pdf.Helvetica, 10, line); w > width {
+			t.Errorf("line %d %q is %v wide, over %v", i, line, w, width)
+		}
+	}
+}
+
+// pageStream inflates the first content stream of the file.
+func pageStream(t *testing.T, b []byte) string {
+	t.Helper()
+
+	_, rest, ok := bytes.Cut(b, []byte("stream\n"))
+	if !ok {
+		t.Fatal("no stream in the document")
+	}
+	data, _, ok := bytes.Cut(rest, []byte("\nendstream"))
+	if !ok {
+		t.Fatal("stream without endstream")
+	}
+
+	zr, err := zlib.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("zlib reader: %v", err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("inflate: %v", err)
+	}
+	return string(out)
+}
+
+func TestContentOperators(t *testing.T) {
+	d := pdf.New()
+	d.AddPage()
+	d.FillRect(20, 100, 200, 20)
+	d.Rect(20, 100, 200, 20, 0.5)
+	d.Line(10, 30, 50, 40, 1)
+	d.Gray(0.5)
+	d.Text(30, 40, pdf.Helvetica, 10, "x")
+
+	b, err := d.Bytes()
+	if err != nil {
+		t.Fatalf("bytes: %v", err)
+	}
+
+	// PDF space has the origin at the bottom left: y becomes A4H − y, and a
+	// rectangle is anchored at its bottom edge (A4H − y − h).
+	want := "20 721.89 200 20 re f\n" +
+		"0.5 w 20 721.89 200 20 re S\n" +
+		"1 w 10 811.89 m 50 801.89 l S\n" +
+		"0.5 g\n" +
+		"BT /F1 10 Tf 30 801.89 Td (x) Tj ET\n"
+	if got := pageStream(t, b); got != want {
+		t.Fatalf("content stream:\ngot  %q\nwant %q", got, want)
 	}
 }
