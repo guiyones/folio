@@ -68,3 +68,71 @@ func TestFitValue(t *testing.T) {
 		}
 	}
 }
+
+// TestPaginateMore checks where the lines of the dados adicionais that did
+// not fit the first sheet go.
+func TestPaginateMore(t *testing.T) {
+	t.Parallel()
+
+	// A sheet after the first has 100 of height for items. The lines that
+	// fit beside items and on a sheet of their own follow from it.
+	const first, next = 50.0, 100.0
+	lines := func(h float64) int { return int((h - danfe.MorePad) / danfe.ExtraLine) }
+	shared := lines(next - danfe.MinItemsH - danfe.TitleH) // the items take less than the table keeps
+	alone := lines(next + danfe.TableHead)
+	if shared < 2 || alone <= shared {
+		t.Fatalf("the heights of the test give %d lines beside the items and %d alone", shared, alone)
+	}
+
+	for name, tt := range map[string]struct {
+		heights []float64
+		more    int
+		want    []danfe.Sheet
+	}{
+		"NoMore": {[]float64{10, 10}, 0, []danfe.Sheet{{2, true, 0}}},
+		"OneSheetOfItems": {[]float64{10, 10}, 3, []danfe.Sheet{
+			{2, true, 0}, {0, false, 3},
+		}},
+		"NoItems": {nil, alone + 1, []danfe.Sheet{
+			{0, true, 0}, {0, false, alone}, {0, false, 1},
+		}},
+		"UnderTheLastItems": {[]float64{30, 30, 10}, shared, []danfe.Sheet{
+			{1, true, 0}, {2, true, shared},
+		}},
+		"UnderTheLastItemsAndOn": {[]float64{30, 30, 10}, shared + alone + 2, []danfe.Sheet{
+			{1, true, 0}, {2, true, shared}, {0, false, alone}, {0, false, 2},
+		}},
+		"LastSheetFull": {[]float64{30, 95}, 2, []danfe.Sheet{
+			{1, true, 0}, {1, true, 0}, {0, false, 2},
+		}},
+		"ItemTallerThanSheet": {[]float64{30, 500}, 2, []danfe.Sheet{
+			{1, true, 0}, {1, true, 0}, {0, false, 2},
+		}},
+	} {
+		if got := danfe.Paginate(tt.heights, first, next, tt.more); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: sheets (items, table, lines) = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
+func TestAfter(t *testing.T) {
+	t.Parallel()
+
+	const s = "  um  dois\ntrês quatrocinco   seis "
+
+	for name, tt := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"Nothing":       {nil, "um  dois\ntrês quatrocinco   seis"},
+		"OneLine":       {[]string{"um dois"}, "três quatrocinco   seis"},
+		"TwoLines":      {[]string{"um dois", "três"}, "quatrocinco   seis"},
+		"InsideAWord":   {[]string{"um dois", "três quatro"}, "cinco   seis"},
+		"Everything":    {[]string{"um dois", "três quatro", "cinco seis"}, ""},
+		"MoreThanThere": {[]string{"um dois três quatrocinco seis sete"}, ""},
+	} {
+		if got := danfe.After(s, tt.lines); got != tt.want {
+			t.Errorf("%s: after = %q, want %q", name, got, tt.want)
+		}
+	}
+}

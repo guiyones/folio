@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/guiyones/folio/internal/platform/barcode"
 	"github.com/guiyones/folio/internal/platform/pdf"
@@ -57,7 +58,13 @@ const (
 	carrierH = titleH + 3*fieldH
 
 	extraMinH = titleH + 70.0  // dados adicionais with little text
-	extraMaxH = titleH + 300.0 // and with the most text it shows
+	extraMaxH = titleH + 300.0 // and with the most the first sheet shows
+
+	// The text the first sheet has no room for goes on in a block of its
+	// own: moreH tells its height. On a sheet it shares with the products,
+	// the table keeps minItemsH for the items, so the marks stay readable.
+	morePad   = 6.0
+	minItemsH = 60.0
 
 	firstTableTop = margin + stubH + headerH + natureH + destH + taxH + carrierH + titleH
 	nextTableTop  = margin + headerH + titleH
@@ -150,6 +157,15 @@ type itemRow struct {
 	h     float64
 }
 
+// sheet is what one sheet shows under its header: the products table with
+// its items, the lines of the dados adicionais that did not fit the first
+// sheet, or both.
+type sheet struct {
+	rows  []itemRow
+	table bool
+	more  []string
+}
+
 // renderer draws one DANFE.
 type renderer struct {
 	doc   *pdf.Doc
@@ -175,10 +191,9 @@ func Render(proc []byte, mark Mark) ([]byte, error) {
 
 	// The sheets are split before anything is drawn, because every header
 	// prints the total of sheets.
-	extraCpl, extraFisco, extraH := r.extra()
-	sheets := split(r.rows(), bottom-extraH-firstTableTop-tableHead, bottom-nextTableTop-tableHead)
+	extra, extraH, sheets := r.sheets()
 
-	for i, rows := range sheets {
+	for i, s := range sheets {
 		r.doc.AddPage()
 
 		y := margin
@@ -195,9 +210,20 @@ func Render(proc []byte, mark Mark) ([]byte, error) {
 			y = r.carrier(y)
 
 			tableBottom = bottom - extraH
-			r.extraBlock(tableBottom, extraH, extraCpl, extraFisco)
+			r.extraBlock(tableBottom, extraH, extra)
 		}
-		r.table(y, tableBottom, rows)
+
+		if !s.table {
+			// The marks go first, so the text is drawn over them.
+			r.mark(y, bottom-y)
+			r.more(y, s.more)
+			continue
+		}
+		if len(s.more) > 0 {
+			tableBottom -= moreH(len(s.more))
+			r.more(tableBottom, s.more)
+		}
+		r.table(y, tableBottom, s.rows)
 	}
 
 	out, err := r.doc.Bytes()
@@ -230,6 +256,61 @@ func newRenderer(n note, mark Mark) (renderer, error) {
 	copy(r.colW[:], flexWidths(width, colW[:]...))
 
 	return r, nil
+}
+
+// sheets decides what goes on each sheet. It returns the lines of the dados
+// adicionais of the first sheet with the height of their block, and the
+// sheets.
+func (r *renderer) sheets() (extra []string, extraH float64, sheets []sheet) {
+	extra, extraH, rest := r.extra()
+	more := pdf.Wrap(pdf.Helvetica, extraSize, rest, width-6)
+
+	first := bottom - extraH - firstTableTop - tableHead
+	next := bottom - nextTableTop - tableHead
+	return extra, extraH, paginate(r.rows(), first, next, more)
+}
+
+// paginate spreads over the sheets the items and more, the lines of the
+// dados adicionais that did not fit the first sheet: first and next are the
+// heights split takes. The lines start under the items of the last sheet,
+// in the room they leave, unless that is the first sheet, which already
+// has its block; the lines that are left take sheets of their own.
+func paginate(rows []itemRow, first, next float64, more []string) []sheet {
+	var sheets []sheet
+	for _, rows := range split(rows, first, next) {
+		sheets = append(sheets, sheet{rows: rows, table: true})
+	}
+
+	if last := len(sheets) - 1; last > 0 && len(more) > 0 {
+		var used float64
+		for _, row := range sheets[last].rows {
+			used += row.h
+		}
+		n := min(moreLines(next-max(used, minItemsH)-titleH), len(more))
+		sheets[last].more, more = more[:n:n], more[n:]
+	}
+
+	// A sheet without the table has, for the lines, also the room of the
+	// column headers. It always takes a line, so the loop ends.
+	perSheet := max(moreLines(next+tableHead), 1)
+	for len(more) > 0 {
+		n := min(perSheet, len(more))
+		sheets = append(sheets, sheet{more: more[:n:n]})
+		more = more[n:]
+	}
+
+	return sheets
+}
+
+// moreLines is how many lines of the continuation of the dados adicionais
+// fit a box h tall, and moreH the height of the block, with its title, that
+// has n lines.
+func moreLines(h float64) int {
+	return max(int(math.Floor((h-morePad)/extraLine)), 0)
+}
+
+func moreH(n int) float64 {
+	return titleH + morePad + float64(n)*extraLine
 }
 
 // split spreads the items over the sheets: first is the height the table
@@ -589,28 +670,52 @@ func (r *renderer) mark(y, h float64) {
 	r.doc.Gray(0)
 }
 
-// extra breaks the dados adicionais in lines and returns them with the
-// height of the block, which grows with the text up to extraMaxH. Text
-// past that is cut, with a note that the XML has the rest.
-func (r *renderer) extra() (cpl, fisco []string, h float64) {
-	cplW, fiscoW := extraWidths()
-	cpl = pdf.Wrap(pdf.Helvetica, extraSize, r.n.InfAdic.InfCpl, cplW-6)
-	fisco = pdf.Wrap(pdf.Helvetica, extraSize, r.n.InfAdic.InfAdFisco, fiscoW-6)
+// extra breaks the dados adicionais in lines and returns the ones the
+// first sheet shows, the height of their block, which grows with the text
+// up to extraMaxH, and the text that is left for the next sheets. What is
+// for the tax office (infAdFisco) comes first, in the same box: the one
+// reserved to it stays blank for the tax office itself to fill.
+func (r *renderer) extra() (lines []string, h float64, rest string) {
+	fisco := prefixed("Fisco: ", strings.TrimSpace(r.n.InfAdic.InfAdFisco))
+	cpl := r.n.InfAdic.InfCpl
+
+	w, _ := extraWidths()
+	lines = pdf.Wrap(pdf.Helvetica, extraSize, fisco, w-6)
+	lines = append(lines, pdf.Wrap(pdf.Helvetica, extraSize, cpl, w-6)...)
 
 	const labelH = 12.0
-	maxLines := int(math.Floor((extraMaxH - titleH - labelH) / extraLine))
-	cpl, fisco = cut(cpl, maxLines), cut(fisco, maxLines)
+	if maxLines := int(math.Floor((extraMaxH - titleH - labelH) / extraLine)); len(lines) > maxLines {
+		lines = lines[:maxLines]
+		rest = after(fisco+" "+cpl, lines)
+	}
 
-	h = titleH + labelH + float64(max(len(cpl), len(fisco)))*extraLine
-	return cpl, fisco, max(h, extraMinH)
+	h = titleH + labelH + float64(len(lines))*extraLine
+	return lines, max(h, extraMinH), rest
 }
 
-// cut keeps at most n lines; the last one kept then says there is more.
-func cut(lines []string, n int) []string {
-	if len(lines) <= n {
-		return lines
+// after returns what s has past lines, which are the first lines Wrap made
+// of it. Wrap changes nothing but the white space, so the other characters
+// are counted to find where the lines end.
+func after(s string, lines []string) string {
+	var n int
+	for _, line := range lines {
+		for _, c := range line {
+			if !unicode.IsSpace(c) {
+				n++
+			}
+		}
 	}
-	return append(lines[:n-1:n-1], "(continua no XML da nota)")
+
+	for i, c := range s {
+		if unicode.IsSpace(c) {
+			continue
+		}
+		if n == 0 {
+			return strings.TrimSpace(s[i:])
+		}
+		n--
+	}
+	return ""
 }
 
 // extraWidths are the widths of the two boxes of the dados adicionais.
@@ -620,25 +725,30 @@ func extraWidths() (cpl, fisco float64) {
 }
 
 // extraBlock draws the dados adicionais, which end at the bottom margin of
-// the first sheet.
-func (r *renderer) extraBlock(y, h float64, cpl, fisco []string) {
+// the first sheet. The box reserved to the tax office is always blank.
+func (r *renderer) extraBlock(y, h float64, lines []string) {
 	y = r.title(y, "DADOS ADICIONAIS")
 	h -= titleH
 
 	cplW, fiscoW := extraWidths()
-	for _, box := range []struct {
-		x, w  float64
-		label string
-		lines []string
-	}{
-		{left, cplW, "INFORMAÇÕES COMPLEMENTARES", cpl},
-		{left + cplW, fiscoW, "RESERVADO AO FISCO", fisco},
-	} {
-		r.doc.Rect(box.x, y, box.w, h, stroke)
-		r.doc.Text(box.x+1.5, y+6, pdf.Helvetica, labelSize, box.label)
-		for i, line := range box.lines {
-			r.doc.Text(box.x+3, y+16+extraLine*float64(i), pdf.Helvetica, extraSize, line)
-		}
+	r.doc.Rect(left, y, cplW, h, stroke)
+	r.doc.Text(left+1.5, y+6, pdf.Helvetica, labelSize, "INFORMAÇÕES COMPLEMENTARES")
+	for i, line := range lines {
+		r.doc.Text(left+3, y+16+extraLine*float64(i), pdf.Helvetica, extraSize, line)
+	}
+
+	r.doc.Rect(left+cplW, y, fiscoW, h, stroke)
+	r.doc.Text(left+cplW+1.5, y+6, pdf.Helvetica, labelSize, "RESERVADO AO FISCO")
+}
+
+// more draws, from y down, the block with the lines of the dados
+// adicionais that did not fit the first sheet.
+func (r *renderer) more(y float64, lines []string) {
+	y = r.title(y, "DADOS ADICIONAIS (CONTINUAÇÃO)")
+
+	r.doc.Rect(left, y, width, moreH(len(lines))-titleH, stroke)
+	for i, line := range lines {
+		r.doc.Text(left+3, y+6.5+extraLine*float64(i), pdf.Helvetica, extraSize, line)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,6 +368,91 @@ func TestSituationTitle(t *testing.T) {
 	wantText(t, text, "O/CST")
 	if strings.Contains(text, "CSOSN") {
 		t.Error("the DANFE of an emitter of the normal regime has a CSOSN column")
+	}
+}
+
+// longText is a text of about n letters made of words that are all
+// different, so that a missing one is noticed.
+func longText(n int) (string, []string) {
+	var words []string
+	for size := 0; size < n; size += 12 {
+		words = append(words, fmt.Sprintf("palavra%04d", len(words)+1))
+	}
+	return strings.Join(words, " "), words
+}
+
+// TestRenderLongExtra checks that the dados adicionais that do not fit the
+// first sheet go on in the next, whole, and that what is for the tax
+// office is printed with them: its own box stays blank.
+func TestRenderLongExtra(t *testing.T) {
+	t.Parallel()
+
+	cpl, words := longText(5000)
+	proc := fixture(t,
+		"<infCpl>Documento emitido por ME ou EPP optante pelo Simples Nacional.</infCpl>",
+		"<infAdFisco>Regime especial 123/2026</infAdFisco><infCpl>"+cpl+"</infCpl>",
+	)
+
+	b := render(t, proc, danfe.NoMark)
+	if got := pages(t, b); got != "2" {
+		t.Errorf("pages = %s, want 2", got)
+	}
+
+	text := pdfText(t, b)
+	wantText(t, text, "FOLHA 1/2", "FOLHA 2/2", "Fisco: Regime especial 123/2026", "DADOS ADICIONAIS (CONTINUAÇÃO)")
+	wantText(t, text, words...)
+	if strings.Contains(text, "continua no XML") {
+		t.Error("the DANFE sends the reader to the XML for the rest of the dados adicionais")
+	}
+
+	sheets := strings.Split(text, "\f")
+	if len(sheets) < 2 {
+		t.Fatalf("pdftotext gave %d sheets", len(sheets))
+	}
+	wantText(t, sheets[0], words[0], "RESERVADO AO FISCO")
+	wantText(t, sheets[1], words[len(words)-1], "Comercial Exemplo Ltda", "CHAVE DE ACESSO", "SEM VALOR FISCAL")
+	if strings.Contains(sheets[1], "DADOS DOS PRODUTOS") {
+		t.Error("the sheet of the continuation has a products table without items")
+	}
+}
+
+// TestSheetsLongExtra counts the sheets without drawing them: the long
+// dados adicionais add a sheet to a note of one, and go under the items of
+// the last sheet of a note that already has two.
+func TestSheetsLongExtra(t *testing.T) {
+	t.Parallel()
+
+	const short = "<infCpl>Documento emitido por ME ou EPP optante pelo Simples Nacional.</infCpl>"
+	cpl, _ := longText(5000)
+	huge, _ := longText(40000)
+
+	for name, tt := range map[string]struct {
+		cpl  string
+		want []bool // whether each sheet has the products table
+	}{
+		"Short": {"", []bool{true}},
+		"Long":  {cpl, []bool{true, false}},
+		"Huge":  {huge, []bool{true, false, false, false}},
+	} {
+		proc := fixture(t)
+		if tt.cpl != "" {
+			proc = fixture(t, short, "<infCpl>"+tt.cpl+"</infCpl>")
+		}
+
+		sheets, err := danfe.Sheets(proc)
+		if err != nil {
+			t.Fatalf("%s: Sheets: %v", name, err)
+		}
+		var tables []bool
+		for i, s := range sheets {
+			tables = append(tables, s.Table)
+			if s.Table == (s.More > 0) {
+				t.Errorf("%s: sheet %d has table %t and %d lines of continuation", name, i+1, s.Table, s.More)
+			}
+		}
+		if !slices.Equal(tables, tt.want) {
+			t.Errorf("%s: tables per sheet = %v, want %v", name, tables, tt.want)
+		}
 	}
 }
 

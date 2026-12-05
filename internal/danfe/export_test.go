@@ -54,3 +54,55 @@ func SituationTitle(proc []byte) (string, error) {
 	}
 	return n.situationTitle(), nil
 }
+
+// Heights the tests of the split in sheets are written with.
+const (
+	ExtraLine = extraLine
+	TitleH    = titleH
+	TableHead = tableHead
+	MorePad   = morePad
+	MinItemsH = minItemsH
+)
+
+var After = after
+
+// Sheet is what paginate put on one sheet: how many items, whether it has
+// the products table, and how many lines of the continuation of the dados
+// adicionais.
+type Sheet struct {
+	Items int
+	Table bool
+	More  int
+}
+
+func counted(sheets []sheet) []Sheet {
+	out := make([]Sheet, len(sheets))
+	for i, s := range sheets {
+		out[i] = Sheet{Items: len(s.rows), Table: s.table, More: len(s.more)}
+	}
+	return out
+}
+
+// Paginate is paginate for items of the given heights and more lines of
+// continuation.
+func Paginate(heights []float64, first, next float64, more int) []Sheet {
+	rows := make([]itemRow, len(heights))
+	for i, h := range heights {
+		rows[i].h = h
+	}
+	return counted(paginate(rows, first, next, make([]string, more)))
+}
+
+// Sheets returns the sheets the DANFE of the proc has.
+func Sheets(proc []byte) ([]Sheet, error) {
+	n, err := parse(proc)
+	if err != nil {
+		return nil, err
+	}
+	r, err := newRenderer(n, NoMark)
+	if err != nil {
+		return nil, err
+	}
+	_, _, sheets := r.sheets()
+	return counted(sheets), nil
+}
