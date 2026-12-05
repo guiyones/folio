@@ -364,7 +364,9 @@ paths:
       summary: Baixa o DANFE da NF-e autorizada ou cancelada, em PDF
       responses:
         "200":
-          description: O DANFE; o de uma nota cancelada sai com a marca CANCELADA
+          description: |
+            O DANFE; o de uma nota cancelada sai com a marca CANCELADA. Enquanto o
+            cancelamento não é homologado (cancelando), o DANFE sai sem a marca.
           headers:
             Content-Disposition:
               description: 'inline; filename="<chave>.pdf": abre no navegador e, ao salvar, o arquivo leva a chave da nota'
@@ -379,6 +381,55 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /v1/accounts/{id}/nfe/{nfeId}/cancelamento:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+      - $ref: "#/components/parameters/NFeID"
+    post:
+      operationId: cancelNFe
+      summary: Pede o cancelamento de uma NF-e autorizada
+      description: |
+        A nota passa a `cancelando` e o folio envia o evento de cancelamento à SEFAZ em
+        seguida. Homologado, a nota fica `cancelada`. Se a SEFAZ recusar (fora do prazo,
+        por exemplo), a nota volta a `autorizada` e o motivo fica no evento, em
+        `GET /nfe/{nfeId}/eventos`. O prazo é conferido pela SEFAZ.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NFeCancelRequest"
+      responses:
+        "202":
+          description: O cancelamento entrou na fila; a nota está em cancelando
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NFe"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "500": { $ref: "#/components/responses/Internal" }
+  /v1/accounts/{id}/nfe/{nfeId}/eventos:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+      - $ref: "#/components/parameters/NFeID"
+    get:
+      operationId: listNFeEvents
+      summary: Lista os eventos de uma NF-e emitida pela conta (os cancelamentos pedidos)
+      responses:
+        "200":
+          description: Os eventos, do mais antigo para o mais novo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NFeEventList"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
 components:
   securitySchemes:
@@ -681,6 +732,56 @@ components:
         next_after:
           type: integer
           format: int64
+    NFeCancelRequest:
+      type: object
+      required: [justification]
+      properties:
+        justification:
+          type: string
+          description: |
+            Por que a nota é cancelada, de 15 a 255 caracteres. Os espaços do começo e
+            do fim são tirados antes de contar. Fora desse tamanho, ou com caractere
+            que a SEFAZ não aceita (quebra de linha, emoji), a resposta é 422.
+    NFeEvent:
+      type: object
+      required: [id, type, status, justification, cstat, message, protocol, created_at, updated_at]
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+          description: Tipo do evento na SEFAZ; 110111 é o cancelamento
+        status:
+          type: string
+          description: |
+            na_fila (esperando a SEFAZ), homologado (a nota está cancelada) ou recusado
+            (a nota voltou a autorizada; o motivo está em message).
+          enum: [na_fila, homologado, recusado]
+        justification:
+          type: string
+        cstat:
+          type: string
+          description: Último código de situação da SEFAZ para o evento
+        message:
+          type: string
+          description: Último motivo da SEFAZ, ou o que o folio está esperando
+        protocol:
+          type: string
+          description: Protocolo do evento homologado
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    NFeEventList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NFeEvent"
     NFeRequest:
       type: object
       description: |

@@ -121,6 +121,58 @@ func (s *server) GetNFePDF(ctx context.Context, req gen.GetNFePDFRequestObject) 
 	}, nil
 }
 
+// CancelNFe asks for the cancellation of the note. What can be cancelled,
+// and with which justification, is in emit.RequestCancel.
+func (s *server) CancelNFe(ctx context.Context, req gen.CancelNFeRequestObject) (gen.CancelNFeResponseObject, error) {
+	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
+	if err != nil || !found {
+		return gen.CancelNFe404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
+	}
+
+	n, err = s.Emit.RequestCancel(ctx, n.ID, req.Body.Justification, s.Now())
+	switch {
+	case errors.Is(err, emit.ErrJustificationLength):
+		return gen.CancelNFe422JSONResponse{UnprocessableJSONResponse: gen.UnprocessableJSONResponse(errorBody(emit.ErrJustificationLength.Error()))}, nil
+	case errors.Is(err, emit.ErrJustificationChars):
+		return gen.CancelNFe422JSONResponse{UnprocessableJSONResponse: gen.UnprocessableJSONResponse(errorBody(emit.ErrJustificationChars.Error()))}, nil
+	case errors.Is(err, emit.ErrNotCancellable):
+		return gen.CancelNFe409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(emit.ErrNotCancellable.Error()))}, nil
+	case err != nil:
+		return nil, fmt.Errorf("cancelnfe: nfeID[%s]: %w", req.NfeId, err)
+	}
+	return gen.CancelNFe202JSONResponse(nfeView(n)), nil
+}
+
+// ListNFeEvents lists the events of the note: the cancellations asked for
+// and what SEFAZ said of each.
+func (s *server) ListNFeEvents(ctx context.Context, req gen.ListNFeEventsRequestObject) (gen.ListNFeEventsResponseObject, error) {
+	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
+	if err != nil || !found {
+		return gen.ListNFeEvents404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
+	}
+
+	events, err := s.Emit.Events(ctx, n.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listnfeevents: nfeID[%s]: %w", n.ID, err)
+	}
+
+	out := gen.NFeEventList{Items: make([]gen.NFeEvent, 0, len(events))}
+	for _, e := range events {
+		out.Items = append(out.Items, gen.NFeEvent{
+			Id:            e.ID.String(),
+			Type:          e.Type,
+			Status:        gen.NFeEventStatus(e.Status),
+			Justification: e.Justification,
+			Cstat:         e.CStat,
+			Message:       e.Message,
+			Protocol:      e.Protocol,
+			CreatedAt:     e.CreatedAt,
+			UpdatedAt:     e.UpdatedAt,
+		})
+	}
+	return gen.ListNFeEvents200JSONResponse(out), nil
+}
+
 // =============================================================================
 
 // ownNFe returns the note when it is of the account rawAccount and the

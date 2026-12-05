@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+	"uuid"
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
@@ -21,7 +22,9 @@ const (
 	Lease = 2 * time.Minute
 
 	// MaxAttempts is how many claims a note gets before it is stuck and
-	// waits for an operator (Store.Retry).
+	// waits for an operator (Store.Retry). An event is never stuck: past
+	// MaxAttempts it goes on with the longest wait, and each try is logged
+	// as an error.
 	MaxAttempts = 10
 
 	// recordTimeout bounds a Record, which runs even after a shutdown.
@@ -47,17 +50,20 @@ type SEFAZ interface {
 	Autorizar(ctx context.Context, signed []byte) (dfe.AuthResult, error)
 	RetAutorizacao(ctx context.Context, signed []byte, recibo string) (dfe.AuthResult, error)
 	ConsultaProtocolo(ctx context.Context, signed []byte, key string) (dfe.AuthResult, error)
+	Cancelar(ctx context.Context, r dfe.CancelRequest) (dfe.EventResult, error)
 }
 
 // Dialer builds a SEFAZ client for a certificate, environment and UF.
 type Dialer func(cert *dfe.Certificate, env dfe.Env, uf int) (SEFAZ, error)
 
-// Worker sends the queued notes to SEFAZ, one claim at a time.
+// Worker sends the queued notes and events (cancellations) to SEFAZ, one
+// claim at a time.
 //
 // No transaction is open while SEFAZ answers: Store.Claim commits the claim
-// (and the reserved number) before returning, and each Store.Record is its
-// own transaction. A worker that overran its lease gets ErrLost from Record
-// and leaves the note to the worker that claimed it after.
+// (and the reserved number) before returning, and each Store.Record or
+// Store.RecordEvent is its own transaction. A worker that overran its lease
+// gets ErrLost from them and leaves the note or the event to the worker
+// that claimed it after.
 type Worker struct {
 	Store    *Store
 	Accounts *account.Store
@@ -96,10 +102,11 @@ func (w *Worker) Loop(ctx context.Context, tick time.Duration) {
 
 // RunOnce claims one note and takes it one step further: it builds and
 // signs it, sends it, or asks SEFAZ about it. A note that may already be at
-// SEFAZ is asked by key, never sent again blindly. ran is false when no note was
-// due. SEFAZ answers and failures to reach it are recorded on the note and
-// are not errors; err reports what went wrong with folio itself, like the
-// database.
+// SEFAZ is asked by key, never sent again blindly. When the claim is an
+// event, it sends the cancellation (see runEvent). ran is false when nothing
+// was due. SEFAZ answers and failures to reach it are recorded on the note
+// or the event and are not errors; err reports what went wrong with folio
+// itself, like the database.
 func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	now := w.Now()
 
@@ -108,6 +115,12 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 		return false, err
 	}
 	n := c.NFe
+	if c.Event != nil {
+		if err := w.runEvent(ctx, n, *c.Event, now); err != nil {
+			return true, fmt.Errorf("event %s of note %s: %w", c.Event.ID, n.ID, err)
+		}
+		return true, nil
+	}
 	log := w.Log.With("nfe", n.ID, "account", n.AccountID, "attempts", n.Attempts)
 
 	res, err := w.step(ctx, c, now, log)
@@ -140,29 +153,15 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.Logger) (Result, error) {
 	n := c.NFe
 
-	// The account is read after the claim committed; what the claim used
-	// of it (CNPJ and UF, read under the lock) never changes.
-	a, err := w.Accounts.ByID(ctx, n.AccountID)
-	if err != nil {
-		return Result{}, err
-	}
-
-	cert, problem, err := w.certificate(ctx, a, now, log)
+	cn, problem, err := w.connect(ctx, n.AccountID, now, log)
 	if err != nil {
 		return Result{}, err
 	}
 	if problem != "" {
 		return Result{Status: n.Status, Message: problem}, nil
 	}
-
-	sefaz, err := w.Dial(cert, a.Env, a.UF)
-	if err != nil {
-		log.Error("building sefaz client", "err", err)
-		return Result{Status: n.Status, Message: msgDial}, nil
-	}
-	if cl, ok := sefaz.(interface{ CloseIdleConnections() }); ok {
-		defer cl.CloseIdleConnections()
-	}
+	defer cn.close()
+	a, cert, sefaz := cn.account, cn.cert, cn.sefaz
 
 	signed := n.SignedXML
 	fresh := len(signed) == 0
@@ -204,6 +203,44 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 		return Result{}, err
 	}
 	return w.send(ctx, sefaz, signed, n, log), nil
+}
+
+// conn is what a claim needs to talk to SEFAZ for its account.
+type conn struct {
+	account account.Account
+	cert    *dfe.Certificate
+	sefaz   SEFAZ
+}
+
+// close drops the idle connections of the client, when it keeps any.
+func (c conn) close() {
+	if cl, ok := c.sefaz.(interface{ CloseIdleConnections() }); ok {
+		cl.CloseIdleConnections()
+	}
+}
+
+// connect opens the certificate of the account and builds its SEFAZ
+// client. problem is the fixed message to store when that cannot be done;
+// the details go to the log. The caller closes the conn.
+func (w *Worker) connect(ctx context.Context, accountID uuid.UUID, now time.Time, log *slog.Logger) (cn conn, problem string, err error) {
+	// The account is read after the claim committed; what the claim used
+	// of it (CNPJ and UF, read under the lock) never changes.
+	a, err := w.Accounts.ByID(ctx, accountID)
+	if err != nil {
+		return conn{}, "", err
+	}
+
+	cert, problem, err := w.certificate(ctx, a, now, log)
+	if err != nil || problem != "" {
+		return conn{}, problem, err
+	}
+
+	sefaz, err := w.Dial(cert, a.Env, a.UF)
+	if err != nil {
+		log.Error("building sefaz client", "err", err)
+		return conn{}, msgDial, nil
+	}
+	return conn{account: a, cert: cert, sefaz: sefaz}, "", nil
 }
 
 // notReceived reports whether cStat, the last answer stored on a note in
@@ -333,6 +370,14 @@ func (w *Worker) check(ctx context.Context, sefaz SEFAZ, signed []byte, n NFe, l
 	switch r.Outcome {
 	case dfe.OutcomeAuthorized, dfe.OutcomeDenied:
 		return final(r)
+	case dfe.OutcomeCancelled:
+		// Authorized, and cancelled outside folio while it was in doubt:
+		// the number is used. CStat and Motivo are the ones of the
+		// consulta; the nfeProc comes when the answer brings the protNFe.
+		return Result{
+			Status: StatusCancelled, CStat: r.CStat, Message: r.Motivo, Protocol: r.Protocol,
+			ProcXML: r.ProcXML, Numbering: AdvanceNumber,
+		}
 	case dfe.OutcomeNotFound:
 		// SEFAZ does not have it: the next round sends it again, with the
 		// same key (see notReceived).
@@ -379,8 +424,116 @@ func wait(attempts int) time.Duration {
 // for an operator: it used all its attempts and is still not final.
 func stuck(n NFe, status Status) bool {
 	switch status {
-	case StatusAuthorized, StatusDenied, StatusRejected:
+	case StatusAuthorized, StatusDenied, StatusRejected, StatusCancelled:
 		return false
 	}
 	return n.Attempts >= MaxAttempts
+}
+
+// =============================================================================
+
+// cStat of NFeRecepcaoEvento that say the note is already cancelled at
+// SEFAZ, as a duplicate event does.
+const cStatAlreadyCancelled = "218"
+
+// runEvent sends the cancellation ev of the note n and records what SEFAZ
+// said. Registered (135, 155): the event is homologado and the note
+// cancelada. Refused: the event is recusado, with the reason, and the note
+// is autorizada again. Anything that does not say which of the two happened
+// (no answer, SEFAZ down, a duplicate the consulta does not confirm) leaves
+// the event in the queue for another try after the Backoff. The error is
+// what went wrong with folio itself; a lost lease is not one.
+func (w *Worker) runEvent(ctx context.Context, n NFe, ev Event, now time.Time) error {
+	log := w.Log.With("event", ev.ID, "nfe", n.ID, "account", n.AccountID, "attempts", ev.Attempts)
+
+	u, err := w.cancel(ctx, n, ev, now, log)
+	if err != nil {
+		return err
+	}
+
+	// The wait counts from the answer, not from the claim.
+	u.ClaimSeq = ev.ClaimSeq
+	u.NextTryAt = w.Now().Add(wait(ev.Attempts))
+
+	// As in record: a ctx that is done does not stop it.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	switch err := w.Store.RecordEvent(rctx, ev.ID, u, w.Now()); {
+	case errors.Is(err, ErrLost):
+		log.Warn("event claimed again by another run; result dropped", "status", u.Status, "cstat", u.CStat)
+		return nil
+	case err != nil:
+		return err
+	}
+	if u.Status == EventQueued && ev.Attempts >= MaxAttempts {
+		log.Error("cancelamento sem resposta", "message", u.Message)
+	}
+	return nil
+}
+
+// cancel calls NFeRecepcaoEvento4 with the cancellation and says what to
+// record; runEvent sets the wait and the fence.
+func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log *slog.Logger) (EventUpdate, error) {
+	waiting := func(cStat, message string) EventUpdate {
+		return EventUpdate{Status: EventQueued, CStat: cStat, Message: message}
+	}
+
+	cn, problem, err := w.connect(ctx, n.AccountID, now, log)
+	if err != nil {
+		return EventUpdate{}, err
+	}
+	if problem != "" {
+		return waiting("", problem), nil
+	}
+	defer cn.close()
+
+	r, err := cn.sefaz.Cancelar(ctx, dfe.CancelRequest{
+		CNPJ: cn.account.CNPJ, Key: n.Key, Protocol: n.Protocol, Justification: ev.Justification, At: now,
+	})
+	var rejected *dfe.RejectedError
+	switch {
+	case errors.As(err, &rejected):
+		log.Info("sefaz answered", "key", n.Key, "cstat", rejected.CStat, "motivo", rejected.Motivo)
+		switch rejected.CStat {
+		case "108", "109":
+			// The service is down: nothing was said about the event.
+			return waiting(rejected.CStat, rejected.Motivo), nil
+		case cStatAlreadyCancelled:
+			return w.confirmCancelled(ctx, cn.sefaz, n, rejected.CStat, rejected.Motivo, log), nil
+		}
+		return EventUpdate{Status: EventRefused, CStat: rejected.CStat, Message: rejected.Motivo}, nil
+
+	case err != nil:
+		// It may have reached SEFAZ: the next try gets a duplicate, and
+		// then the note is asked by key.
+		log.Warn("cancelar", "key", n.Key, "err", err)
+		return waiting("", msgTransport), nil
+
+	case r.Duplicate:
+		log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
+		return w.confirmCancelled(ctx, cn.sefaz, n, r.CStat, r.Motivo, log), nil
+	}
+
+	log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
+	return EventUpdate{Status: EventRegistered, CStat: r.CStat, Message: r.Motivo, Protocol: r.Protocol, XML: r.XML}, nil
+}
+
+// confirmCancelled asks SEFAZ about the note by key after an answer to the
+// cancellation (cStat, motivo) that says the event or the cancellation is
+// already there, but brings no receipt. If the note shows as cancelled the
+// event is registered, with the cStat and the reason of the consulta and
+// without XML: SEFAZ gave the procEventoNFe to the round that lost it.
+// Otherwise the event waits, with that answer, and is sent again.
+func (w *Worker) confirmCancelled(ctx context.Context, sefaz SEFAZ, n NFe, cStat, motivo string, log *slog.Logger) EventUpdate {
+	r, err := sefaz.ConsultaProtocolo(ctx, n.SignedXML, n.Key)
+	if err != nil {
+		log.Warn("consultaprotocolo", "key", n.Key, "err", err)
+		return EventUpdate{Status: EventQueued, CStat: cStat, Message: msgTransport}
+	}
+	log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
+
+	if r.Outcome == dfe.OutcomeCancelled {
+		return EventUpdate{Status: EventRegistered, CStat: r.CStat, Message: r.Motivo}
+	}
+	return EventUpdate{Status: EventQueued, CStat: cStat, Message: motivo}
 }

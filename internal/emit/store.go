@@ -75,22 +75,29 @@ type NFe struct {
 
 // DANFEMark returns the mark the DANFE of the note is drawn with, or
 // ErrNoDANFE. Only an authorized note has a DANFE, and it keeps it, stamped,
-// after being cancelled; a denied note has a nfeProc but no DANFE.
+// after being cancelled; while the cancellation is not registered
+// (cancelando) the note is still valid at SEFAZ and the DANFE has no mark.
+// A denied note has a nfeProc but no DANFE.
 func (n NFe) DANFEMark() (danfe.Mark, error) {
-	switch {
-	case len(n.ProcXML) > 0 && n.Status == StatusAuthorized:
+	if len(n.ProcXML) == 0 {
+		return danfe.NoMark, ErrNoDANFE
+	}
+	switch n.Status {
+	case StatusAuthorized, StatusCancelling:
 		return danfe.NoMark, nil
-	case len(n.ProcXML) > 0 && n.Status == StatusCancelled:
+	case StatusCancelled:
 		return danfe.Cancelled, nil
 	}
 	return danfe.NoMark, ErrNoDANFE
 }
 
-// Claimed is a note the worker took, with the emitter as the claim read it
+// Claimed is what the worker took: a note to send or, when Event is not
+// nil, the event to send and NFe, its note. Emitter is as the claim read it
 // under the lock.
 type Claimed struct {
 	NFe     NFe
 	Emitter Emitter
+	Event   *Event
 }
 
 // Numbering is what a Result does to the numbering of the account.
@@ -265,31 +272,52 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 	return nfe, created, nil
 }
 
-// Claim takes the next note to send, one at a time per account. It locks
-// the emitters row of an account that is not blocked and has a note due,
-// the one whose oldest due note has waited longest, so a busy account does
-// not starve the others; accounts another transaction holds are skipped. Inside it, a note in
-// enviando or verificando holds the account: it is taken when due and not
-// stuck, and otherwise nothing is (a stuck one waits for Retry). With
-// none, the oldest due note in the queue gets the next number reserved
-// (série, number, a random cNF, the key and issued_at now) and becomes
-// enviando. The note's attempts and claim_seq go up, next_try_at moves to
-// now + lease,
-// and the claim commits before returning, so no transaction stays open
-// while SEFAZ answers. The scan's pause does not stop the emission. found
-// is false when there is nothing to send.
+// Claim takes the next thing to send, one at a time per account: a note
+// or an event (a cancellation). It locks the emitters row of an account
+// that is not blocked and has something due, the one whose oldest due item
+// has waited longest, so a busy account does not starve the others;
+// accounts another transaction holds are skipped. Inside it:
+//
+//   - A note in enviando or verificando holds the account: it is taken
+//     when due and not stuck, and otherwise nothing is (a stuck one waits
+//     for Retry).
+//   - With none, an event in the queue holds the account in the same way,
+//     from the request until its final answer: a due one is taken, and
+//     while any waits for its next try no note leaves the queue. A
+//     cancellation and a note of one account are never at SEFAZ together.
+//   - With neither, the oldest due note in the queue gets the next number
+//     reserved (série, number, a random cNF, the key and issued_at now) and
+//     becomes enviando.
+//
+// The attempts and claim_seq of what was taken go up, next_try_at moves to
+// now + lease, and the claim commits before returning, so no transaction
+// stays open while SEFAZ answers. The scan's pause does not stop the
+// emission. found is false when there is nothing to send.
 func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (c Claimed, found bool, err error) {
 	const ql = `
 	SELECT e.account_id, e.data, e.serie, e.next_number, e.blocked_reason, e.updated_at, a.cnpj, a.uf
 	FROM emitters e
 	JOIN accounts a ON a.id = e.account_id
 	CROSS JOIN LATERAL (
-		SELECT MIN(n.next_try_at) AS due FROM emit_nfes n
-		WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND (
-			(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
-			OR (n.status = 'na_fila' AND NOT EXISTS (
-				SELECT 1 FROM emit_nfes m
-				WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))))
+		SELECT MIN(w.next_try_at) AS due FROM (
+			SELECT n.next_try_at FROM emit_nfes n
+			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND (
+				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
+				OR (n.status = 'na_fila'
+					AND NOT EXISTS (
+						SELECT 1 FROM emit_nfes m
+						WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))
+					AND NOT EXISTS (
+						SELECT 1 FROM emit_events v JOIN emit_nfes m ON m.id = v.nfe_id
+						WHERE m.account_id = e.account_id AND v.status = 'na_fila')))
+			UNION ALL
+			SELECT v.next_try_at FROM emit_events v
+			JOIN emit_nfes n ON n.id = v.nfe_id
+			WHERE n.account_id = e.account_id AND v.status = 'na_fila' AND v.next_try_at <= $1
+				AND NOT EXISTS (
+					SELECT 1 FROM emit_nfes m
+					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))
+		) w
 	) d
 	WHERE e.blocked_reason = '' AND d.due IS NOT NULL
 	ORDER BY d.due, e.account_id
@@ -302,6 +330,23 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	WHERE account_id = $1 AND status IN ('enviando', 'verificando')
 	ORDER BY created_at, id
 	LIMIT 1`
+
+	// The events in the queue of the account, the due ones first: the
+	// first row says whether there is one to take or one to wait for.
+	const qv = `
+	SELECT v.id, v.nfe_id, v.next_try_at FROM emit_events v
+	JOIN emit_nfes n ON n.id = v.nfe_id
+	WHERE n.account_id = $1 AND v.status = 'na_fila'
+	ORDER BY v.next_try_at, v.created_at, v.id
+	LIMIT 1`
+
+	const qvt = `
+	UPDATE emit_events SET
+		attempts = attempts + 1, claim_seq = claim_seq + 1, next_try_at = $2, updated_at = $3
+	WHERE id = $1
+	RETURNING ` + eventColumns
+
+	const qn = `SELECT ` + nfeColumns + ` FROM emit_nfes WHERE id = $1`
 
 	const qq = `
 	SELECT id FROM emit_nfes
@@ -358,6 +403,38 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 			}
 
 		case errors.Is(err, sql.ErrNoRows):
+			var pending struct {
+				ID        string    `db:"id"`
+				NFeID     string    `db:"nfe_id"`
+				NextTryAt time.Time `db:"next_try_at"`
+			}
+			err := tx.GetContext(ctx, &pending, qv, er.AccountID)
+			switch {
+			case err == nil:
+				if pending.NextTryAt.After(now) {
+					return nil
+				}
+				var ev dbEvent
+				if err := tx.GetContext(ctx, &ev, qvt, pending.ID, now.Add(lease), now); err != nil {
+					return fmt.Errorf("taking event[%s]: %w", pending.ID, db.Map(err))
+				}
+				event, err := ev.toEvent()
+				if err != nil {
+					return err
+				}
+				if err := tx.GetContext(ctx, &row, qn, pending.NFeID); err != nil {
+					return fmt.Errorf("querying note[%s] of event[%s]: %w", pending.NFeID, pending.ID, db.Map(err))
+				}
+				nfe, err := row.toNFe()
+				if err != nil {
+					return err
+				}
+				c, found = Claimed{NFe: nfe, Emitter: emitter, Event: &event}, true
+				return nil
+			case !errors.Is(err, sql.ErrNoRows):
+				return fmt.Errorf("querying the events in the queue: %w", db.Map(err))
+			}
+
 			var id string
 			if err := tx.GetContext(ctx, &id, qq, er.AccountID, now); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {

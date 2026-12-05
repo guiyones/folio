@@ -15,16 +15,25 @@ var (
 	ErrIdemConflict = errors.New("esta Idempotency-Key já foi usada com outro conteúdo")
 	ErrNotFound     = errors.New("nota não encontrada")
 
-	// ErrLost is returned by Record when the note was claimed again after
-	// the claim the result comes from: the late worker lost the note.
+	// ErrLost is returned by Record and RecordEvent when the note or the
+	// event was claimed again after the claim the result comes from: the
+	// late worker lost it.
 	ErrLost = errors.New("a nota foi pega de novo por outra rodada")
 
 	// ErrNotStuck is returned by Retry for a note that is not stuck.
 	ErrNotStuck = errors.New("a nota não está parada")
 
-	// ErrNoDANFE is returned by DANFEMark for a note that is neither
-	// authorized nor cancelled.
+	// ErrNoDANFE is returned by DANFEMark for a note that was never
+	// authorized.
 	ErrNoDANFE = errors.New("a nota não tem DANFE")
+
+	// ErrNotCancellable is returned by RequestCancel for a note that is
+	// not in autorizada.
+	ErrNotCancellable = errors.New("só nota autorizada pode ser cancelada")
+
+	// Errors of CleanJustification.
+	ErrJustificationLength = errors.New("a justificativa precisa ter de 15 a 255 caracteres")
+	ErrJustificationChars  = errors.New("a justificativa tem caractere que a SEFAZ não aceita; use só letras, números e pontuação comuns, sem quebra de linha")
 )
 
 // NoteInFlightError is returned by PutEmitter when the série or the next

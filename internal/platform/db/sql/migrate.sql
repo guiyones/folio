@@ -176,3 +176,30 @@ CREATE INDEX emit_nfes_account_seq ON emit_nfes (account_id, seq);
 -- attempts goes back to 0 when an operator retries the note or the account
 -- is blocked; claim_seq only goes up.
 ALTER TABLE emit_nfes ADD COLUMN claim_seq BIGINT NOT NULL DEFAULT 0;
+
+-- Version: 1.05
+-- Description: Create the events of an issued note (the cancellation)
+-- An event in na_fila is the one the worker still has to send; a note has
+-- at most one. claim_seq fences late writes, as in emit_nfes.
+CREATE TABLE emit_events (
+	id            UUID        NOT NULL,
+	nfe_id        UUID        NOT NULL REFERENCES emit_nfes (id),
+	type          TEXT        NOT NULL,
+	justification TEXT        NOT NULL DEFAULT '',
+	status        TEXT        NOT NULL CHECK (status IN ('na_fila', 'homologado', 'recusado')),
+	cstat         TEXT        NOT NULL DEFAULT '',
+	message       TEXT        NOT NULL DEFAULT '',
+	protocol      TEXT        NOT NULL DEFAULT '',
+	xml           BYTEA,
+	attempts      INT         NOT NULL DEFAULT 0,
+	claim_seq     BIGINT      NOT NULL DEFAULT 0,
+	next_try_at   TIMESTAMPTZ NOT NULL,
+	created_at    TIMESTAMPTZ NOT NULL,
+	updated_at    TIMESTAMPTZ NOT NULL,
+
+	PRIMARY KEY (id)
+);
+
+CREATE INDEX emit_events_nfe ON emit_events (nfe_id, created_at);
+
+CREATE UNIQUE INDEX emit_events_pending ON emit_events (nfe_id) WHERE status = 'na_fila';

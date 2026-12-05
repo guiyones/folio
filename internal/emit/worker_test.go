@@ -25,20 +25,24 @@ import (
 const recibo = "141000000000001"
 
 // step is one scripted answer of the fake SEFAZ. check, when set, runs
-// with the signed note before the answer is returned.
+// with the signed note before the answer is returned. event is the answer
+// of a Cancelar.
 type step struct {
 	method string
 	res    dfe.AuthResult
+	event  dfe.EventResult
 	err    error
 	check  func(signed []byte)
 }
 
-// sefazCall is what the worker sent in one call.
+// sefazCall is what the worker sent in one call. cancel is the request of
+// a Cancelar.
 type sefazCall struct {
 	method string
 	key    string
 	recibo string
 	signed []byte
+	cancel dfe.CancelRequest
 }
 
 // fakeSEFAZ answers the worker from a script, in order, and fails the test
@@ -88,6 +92,22 @@ func (f *fakeSEFAZ) RetAutorizacao(ctx context.Context, signed []byte, rec strin
 
 func (f *fakeSEFAZ) ConsultaProtocolo(ctx context.Context, signed []byte, key string) (dfe.AuthResult, error) {
 	return f.answer("ConsultaProtocolo", signed, "", key)
+}
+
+func (f *fakeSEFAZ) Cancelar(ctx context.Context, r dfe.CancelRequest) (dfe.EventResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, sefazCall{method: "Cancelar", key: r.Key, cancel: r})
+	if len(f.script) == 0 {
+		f.t.Errorf("unexpected Cancelar")
+		return dfe.EventResult{}, errors.New("fora do roteiro")
+	}
+	s := f.script[0]
+	f.script = f.script[1:]
+	if s.method != "Cancelar" {
+		f.t.Errorf("call Cancelar, want %s", s.method)
+	}
+	return s.event, s.err
 }
 
 func (f *fakeSEFAZ) methods() []string {

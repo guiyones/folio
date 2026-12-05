@@ -623,6 +623,8 @@ func TestRecordLastNumberBlocks(t *testing.T) {
 
 // TestDANFEMark checks which notes have a DANFE and with which mark: only
 // an authorized note has one, and it keeps it, stamped, after cancelled.
+// While the cancellation is not registered the note is still valid at
+// SEFAZ, and its DANFE has no mark.
 func TestDANFEMark(t *testing.T) {
 	t.Parallel()
 	proc := []byte("<nfeProc/>")
@@ -639,7 +641,8 @@ func TestDANFEMark(t *testing.T) {
 		{"AuthorizedNoProc", emit.StatusAuthorized, nil, danfe.NoMark, emit.ErrNoDANFE},
 		{"CancelledNoProc", emit.StatusCancelled, nil, danfe.NoMark, emit.ErrNoDANFE},
 		{"Denied", emit.StatusDenied, proc, danfe.NoMark, emit.ErrNoDANFE},
-		{"Cancelling", emit.StatusCancelling, proc, danfe.NoMark, emit.ErrNoDANFE},
+		{"Cancelling", emit.StatusCancelling, proc, danfe.NoMark, nil},
+		{"CancellingNoProc", emit.StatusCancelling, nil, danfe.NoMark, emit.ErrNoDANFE},
 		{"Queued", emit.StatusQueued, nil, danfe.NoMark, emit.ErrNoDANFE},
 		{"Rejected", emit.StatusRejected, nil, danfe.NoMark, emit.ErrNoDANFE},
 	}

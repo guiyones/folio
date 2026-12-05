@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -453,8 +456,8 @@ func TestGetNFePDF(t *testing.T) {
 
 	authorized := r.body
 
-	// A cancelled note keeps its DANFE, stamped; a denied one has a proc but
-	// no DANFE. No route leaves a note in these situations yet.
+	// A cancelled note keeps its DANFE, stamped (TestPDFCancelledMark goes
+	// through the cancellation); a denied one has a proc but no DANFE.
 	setStatus := func(st emit.Status) {
 		t.Helper()
 		if _, err := a.db.Exec(`UPDATE emit_nfes SET status = $1 WHERE id = $2`, string(st), n.ID); err != nil {
@@ -474,5 +477,250 @@ func TestGetNFePDF(t *testing.T) {
 	setStatus(emit.StatusDenied)
 	if r := a.get(pdfPath, tn.key); r.status != http.StatusConflict {
 		t.Errorf("denied: status = %d %s", r.status, r.body)
+	}
+}
+
+// =============================================================================
+
+const justification = "Pedido emitido em duplicidade por engano"
+
+// eventView is the part of an NFeEvent the tests look at.
+type eventView struct {
+	ID            string `json:"id"`
+	Type          string `json:"type"`
+	Status        string `json:"status"`
+	Justification string `json:"justification"`
+	Cstat         string `json:"cstat"`
+	Message       string `json:"message"`
+	Protocol      string `json:"protocol"`
+}
+
+// cancel posts the cancellation of the note with the justification.
+func (a *api) cancel(tn tenant, apiKey, nfeID, text string) response {
+	a.t.Helper()
+	body, err := json.Marshal(map[string]string{"justification": text})
+	if err != nil {
+		a.t.Fatalf("Seeding error: %s", err)
+	}
+	return a.do(http.MethodPost, nfePath(tn.account, "/"+nfeID+"/cancelamento"), apiKey, bytes.NewReader(body), "application/json")
+}
+
+func (a *api) events(tn tenant, nfeID string) []eventView {
+	a.t.Helper()
+	r := a.get(nfePath(tn.account, "/"+nfeID+"/eventos"), tn.key)
+	if r.status != http.StatusOK {
+		a.t.Fatalf("events: status = %d %s", r.status, r.body)
+	}
+	var list struct {
+		Items []eventView `json:"items"`
+	}
+	r.json(a.t, &list)
+	return list.Items
+}
+
+// authorizedNote gives the tenant an authorized note with the proc of the
+// danfe tests.
+func (a *api) authorizedNote(tn tenant) nfeView {
+	a.t.Helper()
+	a.withEmitter(tn.account)
+	n := a.queued(tn, "pedido-1")
+	proc, err := os.ReadFile("../danfe/testdata/proc-homolog.xml")
+	if err != nil {
+		a.t.Fatalf("Seeding error: %s", err)
+	}
+	a.authorize(proc)
+	return n
+}
+
+// finishCancel takes the event in the queue through the worker's steps.
+func (a *api) finishCancel(u emit.EventUpdate) {
+	a.t.Helper()
+	ctx := context.Background()
+	at := a.now.Add(2 * time.Minute)
+	c, ok, err := a.emit.Claim(ctx, at, emit.Lease)
+	if err != nil || !ok || c.Event == nil {
+		a.t.Fatalf("Seeding error: claim ok %v event %v, %v", ok, c.Event != nil, err)
+	}
+	u.ClaimSeq = c.Event.ClaimSeq
+	if err := a.emit.RecordEvent(ctx, c.Event.ID, u, at); err != nil {
+		a.t.Fatalf("Seeding error: %s", err)
+	}
+}
+
+func TestCancelNFeAPI202(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+
+	if evs := a.events(tn, n.ID); len(evs) != 0 {
+		t.Fatalf("events before = %+v, want none", evs)
+	}
+
+	// People type spaces at the ends; the text is kept without them.
+	r := a.cancel(tn, tn.key, n.ID, "  "+justification+"  ")
+	if r.status != http.StatusAccepted {
+		t.Fatalf("status = %d %s", r.status, r.body)
+	}
+	var got nfeView
+	r.json(t, &got)
+	if got.ID != n.ID || got.Status != "cancelando" {
+		t.Errorf("note = %+v, want cancelando", got)
+	}
+
+	evs := a.events(tn, n.ID)
+	if len(evs) != 1 || evs[0].Type != "110111" || evs[0].Status != "na_fila" || evs[0].Justification != justification || evs[0].ID == "" {
+		t.Fatalf("events = %+v, want one cancellation in the queue", evs)
+	}
+
+	// Asked, and not yet registered: no second cancellation.
+	r = a.cancel(tn, tn.key, n.ID, justification)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "só nota autorizada pode ser cancelada" {
+		t.Errorf("second cancel: status = %d %s", r.status, r.body)
+	}
+
+	// Refused by SEFAZ: the reason is on the event, and the note is
+	// authorized again.
+	a.finishCancel(emit.EventUpdate{Status: emit.EventRefused, CStat: "501", Message: "Rejeição: Prazo de cancelamento superior ao previsto na legislação"})
+	evs = a.events(tn, n.ID)
+	if len(evs) != 1 || evs[0].Status != "recusado" || evs[0].Cstat != "501" ||
+		evs[0].Message != "Rejeição: Prazo de cancelamento superior ao previsto na legislação" {
+		t.Errorf("events = %+v, want recusado 501 with the reason", evs)
+	}
+	a.get(nfePath(tn.account, "/"+n.ID), tn.key).json(t, &got)
+	if got.Status != "autorizada" {
+		t.Errorf("note = %s after the refusal, want autorizada", got.Status)
+	}
+}
+
+func TestCancelNFeShort422(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+
+	const length = "a justificativa precisa ter de 15 a 255 caracteres"
+	const chars = "a justificativa tem caractere que a SEFAZ não aceita; use só letras, números e pontuação comuns, sem quebra de linha"
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"Short", "erro", length},
+		{"Empty", "", length},
+		{"ShortOnceTrimmed", "     Pedido errado     ", length},
+		{"Long", strings.Repeat("a", 256), length},
+		{"LineBreak", "Pedido emitido\nem duplicidade", chars},
+		{"OutsideLatin1", "Pedido emitido em duplicidade ✔", chars},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := a.cancel(tn, tn.key, n.ID, tt.text)
+			if r.status != http.StatusUnprocessableEntity || r.errorMessage(t) != tt.want {
+				t.Errorf("status = %d %s, want 422 %q", r.status, r.body, tt.want)
+			}
+		})
+	}
+
+	var got nfeView
+	a.get(nfePath(tn.account, "/"+n.ID), tn.key).json(t, &got)
+	if got.Status != "autorizada" {
+		t.Errorf("note = %s after refused requests, want autorizada", got.Status)
+	}
+	if evs := a.events(tn, n.ID); len(evs) != 0 {
+		t.Errorf("events = %+v, want none", evs)
+	}
+
+	// Without the field the justification is empty; without a body the
+	// request is outside the contract.
+	path := nfePath(tn.account, "/"+n.ID+"/cancelamento")
+	if r := a.do(http.MethodPost, path, tn.key, strings.NewReader(`{}`), "application/json"); r.status != http.StatusUnprocessableEntity || r.errorMessage(t) != length {
+		t.Errorf("no justification: status = %d %s", r.status, r.body)
+	}
+	if r := a.do(http.MethodPost, path, tn.key, strings.NewReader(``), "application/json"); r.status != http.StatusBadRequest {
+		t.Errorf("no body: status = %d %s", r.status, r.body)
+	}
+}
+
+func TestCancelNFeNotAuthorized409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.withEmitter(tn.account)
+	n := a.queued(tn, "pedido-1")
+
+	r := a.cancel(tn, tn.key, n.ID, justification)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "só nota autorizada pode ser cancelada" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+}
+
+func TestCancelNFeOtherClient404(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	cadim := a.tenant("cadim", cnpj)
+	beep := a.tenant("beep", "99888777000166")
+	n := a.authorizedNote(cadim)
+
+	if r := a.cancel(cadim, beep.key, n.ID, justification); r.status != http.StatusNotFound {
+		t.Errorf("cancel: status = %d %s", r.status, r.body)
+	}
+	if r := a.cancel(beep, beep.key, n.ID, justification); r.status != http.StatusNotFound {
+		t.Errorf("cancel under their own account: status = %d %s", r.status, r.body)
+	}
+	if r := a.get(nfePath(cadim.account, "/"+n.ID+"/eventos"), beep.key); r.status != http.StatusNotFound {
+		t.Errorf("events: status = %d %s", r.status, r.body)
+	}
+	var got nfeView
+	a.get(nfePath(cadim.account, "/"+n.ID), cadim.key).json(t, &got)
+	if got.Status != "autorizada" {
+		t.Errorf("note = %s, want autorizada", got.Status)
+	}
+}
+
+// TestPDFCancelledMark: while the cancellation is in the queue the DANFE is
+// the one of the authorized note; once registered it carries CANCELADA.
+func TestPDFCancelledMark(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("pdftotext"); err != nil {
+		t.Skip("pdftotext not installed")
+	}
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+	pdfPath := nfePath(tn.account, "/"+n.ID+"/pdf")
+
+	text := func(when string) string {
+		t.Helper()
+		r := a.get(pdfPath, tn.key)
+		if r.status != http.StatusOK {
+			t.Fatalf("%s: status = %d %s", when, r.status, r.body)
+		}
+		file := filepath.Join(t.TempDir(), "danfe.pdf")
+		if err := os.WriteFile(file, r.body, 0o600); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		out, err := exec.Command("pdftotext", "-layout", file, "-").Output()
+		if err != nil {
+			t.Fatalf("%s: pdftotext: %v", when, err)
+		}
+		return string(out)
+	}
+
+	if strings.Contains(text("authorized"), "CANCELADA") {
+		t.Fatal("authorized: the DANFE says CANCELADA")
+	}
+
+	if r := a.cancel(tn, tn.key, n.ID, justification); r.status != http.StatusAccepted {
+		t.Fatalf("cancel: status = %d %s", r.status, r.body)
+	}
+	if strings.Contains(text("cancelling"), "CANCELADA") {
+		t.Error("cancelling: the DANFE says CANCELADA before SEFAZ registered the cancellation")
+	}
+
+	a.finishCancel(emit.EventUpdate{Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e",
+		Protocol: "141260000054321", XML: []byte("<procEventoNFe/>")})
+	if !strings.Contains(text("cancelled"), "CANCELADA") {
+		t.Error("cancelled: the DANFE does not say CANCELADA")
 	}
 }

@@ -86,6 +86,27 @@ func (e EventOrigin) Valid() bool {
 	}
 }
 
+// Defines values for NFeEventStatus.
+const (
+	NFeEventStatusHomologado NFeEventStatus = "homologado"
+	NFeEventStatusNaFila     NFeEventStatus = "na_fila"
+	NFeEventStatusRecusado   NFeEventStatus = "recusado"
+)
+
+// Valid indicates whether the value is a known member of the NFeEventStatus enum.
+func (e NFeEventStatus) Valid() bool {
+	switch e {
+	case NFeEventStatusHomologado:
+		return true
+	case NFeEventStatusNaFila:
+		return true
+	case NFeEventStatusRecusado:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NFeStatus.
 const (
 	NFeStatusAutorizada  NFeStatus = "autorizada"
@@ -267,6 +288,47 @@ type NFeAddress struct {
 	Phone      string `json:"phone,omitempty"`
 	Street     string `json:"street"`
 	Uf         string `json:"uf"`
+}
+
+// NFeCancelRequest defines model for NFeCancelRequest.
+type NFeCancelRequest struct {
+	// Justification Por que a nota é cancelada, de 15 a 255 caracteres. Os espaços do começo e
+	// do fim são tirados antes de contar. Fora desse tamanho, ou com caractere
+	// que a SEFAZ não aceita (quebra de linha, emoji), a resposta é 422.
+	Justification string `json:"justification"`
+}
+
+// NFeEvent defines model for NFeEvent.
+type NFeEvent struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Cstat Último código de situação da SEFAZ para o evento
+	Cstat         string `json:"cstat"`
+	Id            string `json:"id"`
+	Justification string `json:"justification"`
+
+	// Message Último motivo da SEFAZ, ou o que o folio está esperando
+	Message string `json:"message"`
+
+	// Protocol Protocolo do evento homologado
+	Protocol string `json:"protocol"`
+
+	// Status na_fila (esperando a SEFAZ), homologado (a nota está cancelada) ou recusado
+	// (a nota voltou a autorizada; o motivo está em message).
+	Status NFeEventStatus `json:"status"`
+
+	// Type Tipo do evento na SEFAZ; 110111 é o cancelamento
+	Type      string    `json:"type"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// NFeEventStatus na_fila (esperando a SEFAZ), homologado (a nota está cancelada) ou recusado
+// (a nota voltou a autorizada; o motivo está em message).
+type NFeEventStatus string
+
+// NFeEventList defines model for NFeEventList.
+type NFeEventList struct {
+	Items []NFeEvent `json:"items"`
 }
 
 // NFeItem defines model for NFeItem.
@@ -473,6 +535,9 @@ type UploadCertificateMultipartRequestBody UploadCertificateMultipartBody
 // CreateNFeJSONRequestBody defines body for CreateNFe for application/json ContentType.
 type CreateNFeJSONRequestBody = NFeRequest
 
+// CancelNFeJSONRequestBody defines body for CancelNFe for application/json ContentType.
+type CancelNFeJSONRequestBody = NFeCancelRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListAccounts Lista as contas do cliente
@@ -493,6 +558,12 @@ type ServerInterface interface {
 	// GetNFe Mostra uma NF-e emitida pela conta
 	// (GET /v1/accounts/{id}/nfe/{nfeId})
 	GetNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
+	// CancelNFe Pede o cancelamento de uma NF-e autorizada
+	// (POST /v1/accounts/{id}/nfe/{nfeId}/cancelamento)
+	CancelNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
+	// ListNFeEvents Lista os eventos de uma NF-e emitida pela conta (os cancelamentos pedidos)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/eventos)
+	ListNFeEvents(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
 	// GetNFePDF Baixa o DANFE da NF-e autorizada ou cancelada, em PDF
 	// (GET /v1/accounts/{id}/nfe/{nfeId}/pdf)
 	GetNFePDF(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
@@ -732,6 +803,76 @@ func (siw *ServerInterfaceWrapper) GetNFe(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetNFe(w, r, id, nfeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelNFe operation middleware
+func (siw *ServerInterfaceWrapper) CancelNFe(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelNFe(w, r, id, nfeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNFeEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListNFeEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNFeEvents(w, r, id, nfeId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1157,6 +1298,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}", wrapper.GetNFe)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/xml", wrapper.GetNFeXML)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/pdf", wrapper.GetNFePDF)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/cancelamento", wrapper.CancelNFe)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/eventos", wrapper.ListNFeEvents)
 
 	return m
 }
@@ -1664,6 +1807,193 @@ func (response GetNFe404JSONResponse) VisitGetNFeResponse(w http.ResponseWriter)
 type GetNFe500JSONResponse struct{ InternalJSONResponse }
 
 func (response GetNFe500JSONResponse) VisitGetNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFeRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+	Body  *CancelNFeJSONRequestBody
+}
+
+type CancelNFeResponseObject interface {
+	VisitCancelNFeResponse(w http.ResponseWriter) error
+}
+
+type CancelNFe202JSONResponse NFe
+
+func (response CancelNFe202JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CancelNFe400JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CancelNFe401JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CancelNFe404JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CancelNFe409JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response CancelNFe422JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe500JSONResponse struct{ InternalJSONResponse }
+
+func (response CancelNFe500JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEventsRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+}
+
+type ListNFeEventsResponseObject interface {
+	VisitListNFeEventsResponse(w http.ResponseWriter) error
+}
+
+type ListNFeEvents200JSONResponse NFeEventList
+
+func (response ListNFeEvents200JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListNFeEvents400JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNFeEvents401JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListNFeEvents404JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents500JSONResponse struct{ InternalJSONResponse }
+
+func (response ListNFeEvents500JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -2514,6 +2844,12 @@ type StrictServerInterface interface {
 	// GetNFe Mostra uma NF-e emitida pela conta
 	// (GET /v1/accounts/{id}/nfe/{nfeId})
 	GetNFe(ctx context.Context, request GetNFeRequestObject) (GetNFeResponseObject, error)
+	// CancelNFe Pede o cancelamento de uma NF-e autorizada
+	// (POST /v1/accounts/{id}/nfe/{nfeId}/cancelamento)
+	CancelNFe(ctx context.Context, request CancelNFeRequestObject) (CancelNFeResponseObject, error)
+	// ListNFeEvents Lista os eventos de uma NF-e emitida pela conta (os cancelamentos pedidos)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/eventos)
+	ListNFeEvents(ctx context.Context, request ListNFeEventsRequestObject) (ListNFeEventsResponseObject, error)
 	// GetNFePDF Baixa o DANFE da NF-e autorizada ou cancelada, em PDF
 	// (GET /v1/accounts/{id}/nfe/{nfeId}/pdf)
 	GetNFePDF(ctx context.Context, request GetNFePDFRequestObject) (GetNFePDFResponseObject, error)
@@ -2746,6 +3082,67 @@ func (sh *strictHandler) GetNFe(w http.ResponseWriter, r *http.Request, id ID, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetNFeResponseObject); ok {
 		if err := validResponse.VisitGetNFeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelNFe operation middleware
+func (sh *strictHandler) CancelNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request CancelNFeRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	var body CancelNFeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelNFe(ctx, request.(CancelNFeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelNFe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelNFeResponseObject); ok {
+		if err := validResponse.VisitCancelNFeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNFeEvents operation middleware
+func (sh *strictHandler) ListNFeEvents(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request ListNFeEventsRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNFeEvents(ctx, request.(ListNFeEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNFeEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNFeEventsResponseObject); ok {
+		if err := validResponse.VisitListNFeEventsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2995,81 +3392,90 @@ func (sh *strictHandler) GetNoteXML(w http.ResponseWriter, r *http.Request, id I
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"371hj8il6ZpcqbNoN9riQf87AA==",
+	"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",
+	"AA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

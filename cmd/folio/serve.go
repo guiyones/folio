@@ -107,8 +107,9 @@ func serve(ctx context.Context, args []string) error {
 			Accounts: accounts,
 			Box:      box,
 			Dial: func(cert *dfe.Certificate, env dfe.Env, uf int) (emit.SEFAZ, error) {
-				// dfe.DefaultTimeout (30 s) bounds each call, well inside
-				// emit.Lease, and the worker makes one call per claim.
+				// dfe.DefaultTimeout (30 s) bounds each call, and the worker
+				// makes at most two per claim (a cancellation answered as
+				// duplicate is followed by a consulta): inside emit.Lease.
 				c, _, err := sefazClient(cert, int(env), uf)
 				if err != nil {
 					return nil, err
