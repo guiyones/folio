@@ -54,8 +54,26 @@ type fakeSEFAZ struct {
 	calls  []sefazCall
 }
 
-func (f *fakeSEFAZ) answer(method string, signed []byte, rec, key string) (dfe.AuthResult, error) {
+// next records the call and takes the next step of the script. A call the
+// script does not expect, or expects to be of another method, fails the
+// test.
+func (f *fakeSEFAZ) next(call sefazCall) step {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, call)
+	if len(f.script) == 0 {
+		f.t.Errorf("unexpected %s", call.method)
+		return step{err: errors.New("fora do roteiro")}
+	}
+	s := f.script[0]
+	f.script = f.script[1:]
+	if s.method != call.method {
+		f.t.Errorf("call %s, want %s", call.method, s.method)
+	}
+	return s
+}
+
+func (f *fakeSEFAZ) answer(method string, signed []byte, rec, key string) (dfe.AuthResult, error) {
 	if key == "" {
 		k, err := dfe.NoteKey(signed)
 		if err != nil {
@@ -63,19 +81,7 @@ func (f *fakeSEFAZ) answer(method string, signed []byte, rec, key string) (dfe.A
 		}
 		key = k
 	}
-	f.calls = append(f.calls, sefazCall{method: method, key: key, recibo: rec, signed: signed})
-	if len(f.script) == 0 {
-		f.mu.Unlock()
-		f.t.Errorf("unexpected %s", method)
-		return dfe.AuthResult{}, errors.New("fora do roteiro")
-	}
-	s := f.script[0]
-	f.script = f.script[1:]
-	f.mu.Unlock()
-
-	if s.method != method {
-		f.t.Errorf("call %s, want %s", method, s.method)
-	}
+	s := f.next(sefazCall{method: method, key: key, recibo: rec, signed: signed})
 	if s.check != nil {
 		s.check(signed)
 	}
@@ -95,18 +101,7 @@ func (f *fakeSEFAZ) ConsultaProtocolo(ctx context.Context, signed []byte, key st
 }
 
 func (f *fakeSEFAZ) Cancelar(ctx context.Context, r dfe.CancelRequest) (dfe.EventResult, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, sefazCall{method: "Cancelar", key: r.Key, cancel: r})
-	if len(f.script) == 0 {
-		f.t.Errorf("unexpected Cancelar")
-		return dfe.EventResult{}, errors.New("fora do roteiro")
-	}
-	s := f.script[0]
-	f.script = f.script[1:]
-	if s.method != "Cancelar" {
-		f.t.Errorf("call Cancelar, want %s", s.method)
-	}
+	s := f.next(sefazCall{method: "Cancelar", key: r.Key, cancel: r})
 	return s.event, s.err
 }
 
