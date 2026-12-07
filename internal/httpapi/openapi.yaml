@@ -344,7 +344,15 @@ paths:
       summary: Baixa o XML autorizado da NF-e (nfeProc, com o protocolo)
       responses:
         "200":
-          description: O nfeProc
+          description: |
+            O nfeProc. O de uma nota cancelada é o mesmo da autorização: o XML não
+            muda com o cancelamento, e a prova dele é o XML do evento, em
+            `GET /nfe/{nfeId}/eventos/{eventId}/xml`.
+          headers:
+            X-Folio-Situacao:
+              description: A situação da nota agora (autorizada, cancelando, cancelada, denegada)
+              schema:
+                $ref: "#/components/schemas/NFeStatus"
           content:
             application/xml:
               schema:
@@ -435,6 +443,32 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/Internal" }
+  /v1/accounts/{id}/nfe/{nfeId}/eventos/{eventId}/xml:
+    parameters:
+      - $ref: "#/components/parameters/ID"
+      - $ref: "#/components/parameters/NFeID"
+      - $ref: "#/components/parameters/NFeEventID"
+    get:
+      operationId: getNFeEventXML
+      summary: Baixa o XML de um evento homologado da NF-e (procEventoNFe, com o protocolo)
+      description: |
+        O procEventoNFe é o comprovante do cancelamento: o evento assinado e a resposta
+        da SEFAZ. Só existe para evento homologado; antes disso, e no cancelamento que
+        o folio confirmou pela consulta da nota (a SEFAZ não devolve o comprovante de
+        novo), a resposta é 409.
+      responses:
+        "200":
+          description: O procEventoNFe
+          content:
+            application/xml:
+              schema:
+                type: string
+                format: binary
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/Internal" }
 components:
   securitySchemes:
     bearer:
@@ -450,6 +484,13 @@ components:
         pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     NFeID:
       name: nfeId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    NFeEventID:
+      name: eventId
       in: path
       required: true
       schema:

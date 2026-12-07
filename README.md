@@ -135,7 +135,7 @@ Preparação, uma vez só. `FOLIO_DB_URL`, `FOLIO_CERT_KEY` e os quatro `FOLIO_R
 
 Só nota `autorizada` pode ser cancelada, e o prazo quem confere é a SEFAZ. Pela API, `POST /v1/accounts/<conta>/nfe/<nfe>/cancelamento` com `{"justification": "..."}` (de 15 a 255 caracteres, sem quebra de linha) responde 202 e a nota passa a `cancelando`. O folio envia o evento de cancelamento em seguida:
 
-- homologado pela SEFAZ, a nota fica `cancelada` e o PDF passa a sair com a marca CANCELADA (enquanto está em `cancelando`, o PDF sai sem a marca, porque a nota ainda vale);
+- homologado pela SEFAZ, a nota fica `cancelada` e o PDF passa a sair com a marca CANCELADA (enquanto está em `cancelando`, o PDF sai sem a marca, porque a nota ainda vale). O comprovante é o XML do evento (procEventoNFe), em `GET /v1/accounts/<conta>/nfe/<nfe>/eventos/<evento>/xml`. O `/xml` da nota continua entregando o mesmo nfeProc da autorização, e o cabeçalho `X-Folio-Situacao` da resposta diz a situação atual da nota;
 - recusado (fora do prazo, por exemplo), a nota volta a `autorizada` e o motivo fica no evento, em `GET /v1/accounts/<conta>/nfe/<nfe>/eventos`;
 - sem resposta da SEFAZ, o folio tenta de novo sozinho, com espera crescente, e a nota continua em `cancelando`. Depois de 10 tentativas o evento para (`stuck` em `/eventos`) e volta para a fila com `go run ./cmd/folio admin nfe-retry --nfe <nfe>`.
 
@@ -146,6 +146,7 @@ Pelo terminal:
 ```sh
 zarf/scripts/nfe.sh cancelar <conta> <nfe> "Pedido emitido em duplicidade por engano"
 zarf/scripts/nfe.sh eventos  <conta> <nfe>
+zarf/scripts/nfe.sh evento-xml <conta> <nfe> <evento>
 ```
 
 `cancelar` acompanha a nota por até 60 segundos, até ela ficar `cancelada` ou voltar a `autorizada` com o motivo da recusa. `eventos` lista os cancelamentos pedidos e o que a SEFAZ respondeu a cada um.

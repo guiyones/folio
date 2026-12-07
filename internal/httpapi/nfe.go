@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/danfe"
@@ -76,7 +77,8 @@ func (s *server) ListNFe(ctx context.Context, req gen.ListNFeRequestObject) (gen
 }
 
 // GetNFeXML returns the nfeProc, which exists once SEFAZ authorized (or
-// denied) the note.
+// denied) the note. A cancellation does not change it, so the answer says
+// in a header where the note is now.
 func (s *server) GetNFeXML(ctx context.Context, req gen.GetNFeXMLRequestObject) (gen.GetNFeXMLResponseObject, error) {
 	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
 	if err != nil || !found {
@@ -86,8 +88,10 @@ func (s *server) GetNFeXML(ctx context.Context, req gen.GetNFeXMLRequestObject) 
 		msg := fmt.Sprintf("a nota ainda não tem o XML autorizado (situação %s)", n.Status)
 		return gen.GetNFeXML409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
 	}
+	status := gen.NFeStatus(n.Status)
 	return gen.GetNFeXML200ApplicationxmlResponse{
 		Body:          bytes.NewReader(n.ProcXML),
+		Headers:       gen.GetNFeXML200ResponseHeaders{XFolioSituacao: &status},
 		ContentLength: int64(len(n.ProcXML)),
 	}, nil
 }
@@ -173,6 +177,38 @@ func (s *server) ListNFeEvents(ctx context.Context, req gen.ListNFeEventsRequest
 		})
 	}
 	return gen.ListNFeEvents200JSONResponse(out), nil
+}
+
+// GetNFeEventXML returns the procEventoNFe of a registered event of the
+// note, the receipt of the cancellation.
+func (s *server) GetNFeEventXML(ctx context.Context, req gen.GetNFeEventXMLRequestObject) (gen.GetNFeEventXMLResponseObject, error) {
+	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
+	if err != nil || !found {
+		return gen.GetNFeEventXML404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
+	}
+	eventID, err := parseID(req.EventId)
+	if err != nil {
+		return nil, err
+	}
+
+	events, err := s.Emit.Events(ctx, n.ID)
+	if err != nil {
+		return nil, fmt.Errorf("getnfeeventxml: nfeID[%s]: %w", n.ID, err)
+	}
+	i := slices.IndexFunc(events, func(e emit.Event) bool { return e.ID == eventID })
+	if i < 0 {
+		return gen.GetNFeEventXML404JSONResponse{NotFoundJSONResponse: gen.NotFoundJSONResponse(errorBody("evento não encontrado"))}, nil
+	}
+
+	e := events[i]
+	if e.Status != emit.EventRegistered || len(e.XML) == 0 {
+		msg := fmt.Sprintf("o evento ainda não tem XML (situação %s)", e.Status)
+		return gen.GetNFeEventXML409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
+	}
+	return gen.GetNFeEventXML200ApplicationxmlResponse{
+		Body:          bytes.NewReader(e.XML),
+		ContentLength: int64(len(e.XML)),
+	}, nil
 }
 
 // =============================================================================

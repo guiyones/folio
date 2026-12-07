@@ -718,6 +718,100 @@ func TestCancelNFeNotAuthorized409(t *testing.T) {
 	}
 }
 
+// TestNFeEventXML: the procEventoNFe of a registered cancellation is the
+// proof the client keeps; it comes by the event, and only once it exists.
+func TestNFeEventXML(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	other := a.tenant("beep", "99888777000166")
+	n := a.authorizedNote(tn)
+	if r := a.cancel(tn, tn.key, n.ID, justification); r.status != http.StatusAccepted {
+		t.Fatalf("cancel: status = %d %s", r.status, r.body)
+	}
+	ev := a.events(tn, n.ID)[0]
+	xmlPath := nfePath(tn.account, "/"+n.ID+"/eventos/"+ev.ID+"/xml")
+
+	r := a.get(xmlPath, tn.key)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "o evento ainda não tem XML (situação na_fila)" {
+		t.Errorf("in the queue: status = %d %s", r.status, r.body)
+	}
+
+	a.finishCancel(emit.EventUpdate{
+		Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e",
+		Protocol: "141260000054321", XML: []byte("<procEventoNFe/>"),
+	})
+	r = a.get(xmlPath, tn.key)
+	if r.status != http.StatusOK || string(r.body) != "<procEventoNFe/>" || r.header.Get("Content-Type") != "application/xml" {
+		t.Errorf("registered: status = %d %q %s", r.status, r.header.Get("Content-Type"), r.body)
+	}
+
+	// Not of this note, not of this account, not of this client: 404.
+	for name, path := range map[string]string{
+		"unknown event":    nfePath(tn.account, "/"+n.ID+"/eventos/"+uuid.NewV7().String()+"/xml"),
+		"unknown note":     nfePath(tn.account, "/"+uuid.NewV7().String()+"/eventos/"+ev.ID+"/xml"),
+		"another account":  nfePath(other.account, "/"+n.ID+"/eventos/"+ev.ID+"/xml"),
+		"note id as event": nfePath(tn.account, "/"+n.ID+"/eventos/"+n.ID+"/xml"),
+	} {
+		if r := a.get(path, tn.key); r.status != http.StatusNotFound {
+			t.Errorf("%s: status = %d %s", name, r.status, r.body)
+		}
+	}
+	if r := a.get(xmlPath, other.key); r.status != http.StatusNotFound {
+		t.Errorf("another client: status = %d %s", r.status, r.body)
+	}
+	if r := a.get(nfePath(tn.account, "/"+n.ID+"/eventos/123/xml"), tn.key); r.status != http.StatusBadRequest {
+		t.Errorf("bad event id: status = %d %s", r.status, r.body)
+	}
+}
+
+// TestNFeEventXMLRegisteredWithout: a cancellation confirmed by the
+// consulta is registered without the procEventoNFe (SEFAZ gave it to a
+// round that lost the answer).
+func TestNFeEventXMLRegisteredWithout(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+	if r := a.cancel(tn, tn.key, n.ID, justification); r.status != http.StatusAccepted {
+		t.Fatalf("cancel: status = %d %s", r.status, r.body)
+	}
+	ev := a.events(tn, n.ID)[0]
+	a.finishCancel(emit.EventUpdate{Status: emit.EventRegistered, CStat: "101", Message: "Cancelamento de NF-e homologado"})
+
+	r := a.get(nfePath(tn.account, "/"+n.ID+"/eventos/"+ev.ID+"/xml"), tn.key)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "o evento ainda não tem XML (situação homologado)" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+}
+
+// TestNFeXMLSituation: the nfeProc of a cancelled note is the same one of
+// the authorization, so the answer says where the note is now.
+func TestNFeXMLSituation(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+	xmlPath := nfePath(tn.account, "/"+n.ID+"/xml")
+
+	want := func(status string) {
+		t.Helper()
+		r := a.get(xmlPath, tn.key)
+		if r.status != http.StatusOK || !bytes.Contains(r.body, []byte("<nfeProc")) || r.header.Get("X-Folio-Situacao") != status {
+			t.Errorf("status = %d, X-Folio-Situacao = %q, want 200 with the nfeProc and %s", r.status, r.header.Get("X-Folio-Situacao"), status)
+		}
+	}
+	want("autorizada")
+
+	if r := a.cancel(tn, tn.key, n.ID, justification); r.status != http.StatusAccepted {
+		t.Fatalf("cancel: status = %d %s", r.status, r.body)
+	}
+	want("cancelando")
+
+	a.finishCancel(emit.EventUpdate{Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e"})
+	want("cancelada")
+}
+
 // TestCancelNFeCancelled409: a cancelled note is over; asking again is not
 // a repeat of a request in the queue.
 func TestCancelNFeCancelled409(t *testing.T) {

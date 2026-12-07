@@ -13,7 +13,8 @@
 #   nfe.sh xml      <conta> <nfe>        (imprime o nfeProc)
 #   nfe.sh pdf      <conta> <nfe>        (grava <nfe>.pdf)
 #   nfe.sh cancelar <conta> <nfe> "<justificativa>"
-#   nfe.sh eventos  <conta> <nfe>        (os cancelamentos pedidos)
+#   nfe.sh eventos  <conta> <nfe>        (os cancelamentos pedidos, com o id de cada um)
+#   nfe.sh evento-xml <conta> <nfe> <evento>   (imprime o procEventoNFe do cancelamento homologado)
 set -euo pipefail
 
 usage() {
@@ -174,8 +175,9 @@ cancelar)
 	autorizada)
 		status=$(call GET "/v1/accounts/$conta/nfe/$id/eventos")
 		expect 200 "$status"
-		motivo=$(jq -r '.items | last | if . then "\(.cstat) \(.message)" else "" end' "$body")
-		echo "a SEFAZ recusou o cancelamento${motivo:+: $motivo}; a nota continua autorizada"
+		# Sem cStat a recusa não veio da SEFAZ: o folio não chegou a enviar.
+		motivo=$(jq -r '.items | last | if . == null then "" elif .cstat == "" then .message else "a SEFAZ recusou: \(.cstat) \(.message)" end' "$body")
+		echo "cancelamento recusado${motivo:+: $motivo}; a nota continua autorizada"
 		exit 1
 		;;
 	*) echo "ainda $situacao depois de 60 s; acompanhe com: nfe.sh eventos $conta $id" ;;
@@ -186,9 +188,16 @@ eventos)
 	need $# 2
 	status=$(call GET "/v1/accounts/$1/nfe/$2/eventos")
 	expect 200 "$status"
-	printf 'CRIADO\tTIPO\tSITUAÇÃO\tCSTAT\tMOTIVO\tJUSTIFICATIVA\n'
-	jq -r '.items[] | [.created_at, .type, (.status + if .stuck then " (PARADO: folio admin nfe-retry)" else "" end), (if .cstat == "" then "-" else .cstat end),
+	printf 'ID\tCRIADO\tTIPO\tSITUAÇÃO\tCSTAT\tMOTIVO\tJUSTIFICATIVA\n'
+	jq -r '.items[] | [.id, .created_at, .type, (.status + if .stuck then " (PARADO: folio admin nfe-retry)" else "" end), (if .cstat == "" then "-" else .cstat end),
 		(if .message == "" then "-" else .message end), .justification] | @tsv' "$body"
+	;;
+
+evento-xml)
+	need $# 3
+	status=$(call GET "/v1/accounts/$1/nfe/$2/eventos/$3/xml")
+	expect 200 "$status"
+	cat "$body"
 	;;
 
 *)
