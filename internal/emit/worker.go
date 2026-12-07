@@ -43,6 +43,10 @@ const (
 	msgTransport       = "falha de comunicação com a SEFAZ"
 )
 
+// msgCancelNotSent starts the message of a cancellation that never left
+// for SEFAZ, followed by why: what dfe refused in the request.
+const msgCancelNotSent = "o folio não conseguiu montar o cancelamento: "
+
 // SEFAZ is what the worker needs from dfe.Client.
 type SEFAZ interface {
 	Autorizar(ctx context.Context, signed []byte) (dfe.AuthResult, error)
@@ -432,8 +436,8 @@ func stuck(n NFe, status Status) bool {
 
 // runEvent sends the cancellation ev of the note n and records what SEFAZ
 // said. Registered (135, 155): the event is homologado and the note
-// cancelada. Refused: the event is recusado, with the reason, and the note
-// is autorizada again; after the first try, only once the consulta shows
+// cancelada. Refused, or never sent because folio could not build it: the
+// event is recusado, with the reason, and the note is autorizada again; after the first try, only once the consulta shows
 // the note still authorized (see confirm). Anything that does not
 // say which of the two happened (no answer, SEFAZ down, a lot refused as a
 // whole, a duplicate the consulta does not confirm) leaves the event in
@@ -488,8 +492,17 @@ func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log
 	r, err := cn.sefaz.Cancelar(ctx, dfe.CancelRequest{
 		CNPJ: cn.account.CNPJ, Key: n.Key, Protocol: n.Protocol, Justification: ev.Justification, At: now,
 	})
-	var rejected *dfe.RejectedError
+	var (
+		rejected *dfe.RejectedError
+		notSent  *dfe.NotSentError
+	)
 	switch {
+	case errors.As(err, &notSent):
+		// It never left folio, and the same request fails the same way:
+		// there is nothing to wait for, and no doubt about the note.
+		log.Error("cancelar: not sent", "key", n.Key, "err", err)
+		return EventUpdate{Status: EventRefused, Message: msgCancelNotSent + notSent.Error()}, nil
+
 	case errors.As(err, &rejected):
 		log.Info("sefaz answered", "key", n.Key, "cstat", rejected.CStat, "motivo", rejected.Motivo)
 		switch rejected.Outcome {

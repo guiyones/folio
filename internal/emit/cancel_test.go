@@ -560,6 +560,33 @@ func TestWorkerCancelRefusedAfterRetry(t *testing.T) {
 	}
 }
 
+// TestWorkerCancelNotSent: a cancellation folio itself could not build
+// never left for SEFAZ, and trying again would fail the same way. The event
+// is recusado at once, saying so, and the note is autorizada again. It is
+// not a failure to reach SEFAZ.
+func TestWorkerCancelNotSent(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", res: authorized()},
+		step{method: "Cancelar", err: &dfe.NotSentError{Err: errors.New(`protocolo "" precisa ter 15 dígitos`)}},
+	)
+	n := w.cancelling(t)
+
+	w.runEvent(t, n)
+	wantAuthorized(t, w, n.ID)
+	e := w.events(t, n)[0]
+	if e.Status != emit.EventRefused || e.CStat != "" || e.Stuck || e.Attempts != 1 ||
+		e.Message != `o folio não conseguiu montar o cancelamento: protocolo "" precisa ter 15 dígitos` {
+		t.Errorf("event = %s cstat %q message %q attempts %d stuck %v, want recusado at the first try with folio's own reason",
+			e.Status, e.CStat, e.Message, e.Attempts, e.Stuck)
+	}
+	w.now = w.now.Add(24 * time.Hour)
+	if w.run(t) {
+		t.Error("a cancellation that cannot be built was tried again")
+	}
+	wantCalls(t, w, "Autorizar", "Cancelar")
+}
+
 // TestWorkerCancelDuplicate: 573 says the event is already at SEFAZ (an
 // earlier round sent it and lost the answer) but brings no receipt, and
 // 218 says the note is already cancelled. The note is asked by key: if

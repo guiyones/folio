@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -445,4 +446,52 @@ func TestCancelarLotWithoutRetEvento(t *testing.T) {
 	if rej.CStat != "128" || rej.Motivo != "Lote de evento processado" {
 		t.Errorf("rejected = %+v, want the cStat and the reason of the lot", rej)
 	}
+}
+
+// TestCancelarNotSent: what fails before the request leaves for SEFAZ is a
+// NotSentError, which a caller can tell from a failure to reach SEFAZ.
+func TestCancelarNotSent(t *testing.T) {
+	notSent := func(err error) bool {
+		var e *dfe.NotSentError
+		return errors.As(err, &e)
+	}
+
+	t.Run("invalid", func(t *testing.T) {
+		c, auth, _, _ := cancelClient(t, answer(cancelReturn("128", "135", "ok")))
+		r := cancelRequest()
+		r.Protocol = "12345"
+		_, err := c.Cancelar(context.Background(), r)
+		if !notSent(err) || !strings.HasPrefix(err.Error(), "protocolo") {
+			t.Errorf("err = %v, want a NotSentError with the same message", err)
+		}
+		r = cancelRequest()
+		r.Key = "123"
+		if _, err := c.Cancelar(context.Background(), r); !notSent(err) {
+			t.Errorf("short key: err = %v, want a NotSentError", err)
+		}
+		r = cancelRequest()
+		r.Justification = "curta"
+		if _, err := c.Cancelar(context.Background(), r); !notSent(err) || !errors.Is(err, dfe.ErrJustificationLength) {
+			t.Errorf("short justification: err = %v, want a NotSentError over ErrJustificationLength", err)
+		}
+		if len(auth.Requests()) != 0 {
+			t.Error("an invalid call reached SEFAZ")
+		}
+	})
+
+	t.Run("no-authorizer", func(t *testing.T) {
+		c, _ := newClient(t, answer(cancelReturn("128", "135", "ok")))
+		_, err := c.Cancelar(context.Background(), cancelRequest())
+		if !notSent(err) || !errors.Is(err, dfe.ErrNoAuthorizer) {
+			t.Errorf("err = %v, want a NotSentError over ErrNoAuthorizer", err)
+		}
+	})
+
+	t.Run("transport", func(t *testing.T) {
+		c, _, _, _ := cancelClient(t, func(string, []byte) (int, []byte) { return http.StatusBadGateway, nil })
+		_, err := c.Cancelar(context.Background(), cancelRequest())
+		if err == nil || notSent(err) {
+			t.Errorf("err = %v, want an error that is not a NotSentError: the request left", err)
+		}
+	})
 }

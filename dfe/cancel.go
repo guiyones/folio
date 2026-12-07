@@ -38,20 +38,20 @@ type CancelRequest struct {
 // XML; 573 gives Duplicate, the event was already there. Any other answer,
 // such as 501 (deadline over), is a *RejectedError, whose Outcome tells a
 // refusal from a service that is down and from 218, the note is already
-// cancelled. An invalid request comes back as an error before SEFAZ is
-// called.
+// cancelled. An invalid request, a Client without authorizer or a signature
+// that fails comes back as a *NotSentError, before SEFAZ is called.
 func (c *Client) Cancelar(ctx context.Context, r CancelRequest) (EventResult, error) {
 	if c.auth == nil {
-		return EventResult{}, ErrNoAuthorizer
+		return EventResult{}, &NotSentError{Err: ErrNoAuthorizer}
 	}
 	if !protocolRE.MatchString(r.Protocol) {
-		return EventResult{}, fmt.Errorf("protocolo %q precisa ter 15 dígitos", r.Protocol)
+		return EventResult{}, notSent("protocolo %q precisa ter 15 dígitos", r.Protocol)
 	}
 	if err := CheckJustification(r.Justification); err != nil {
-		return EventResult{}, err
+		return EventResult{}, &NotSentError{Err: err}
 	}
 	if r.At.IsZero() {
-		return EventResult{}, errors.New("data do cancelamento ausente")
+		return EventResult{}, notSent("data do cancelamento ausente")
 	}
 
 	return c.sendEvent(ctx, c.auth.RecepcaoEvento, event{

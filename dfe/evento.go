@@ -69,6 +69,26 @@ func (e *RejectedError) Error() string {
 	return fmt.Sprintf("SEFAZ rejeitou o evento (%s): %s", e.CStat, e.Motivo)
 }
 
+// NotSentError is what stopped an event before it left for SEFAZ: the
+// request is invalid, the Client has no authorizer or the signature failed.
+// Unlike a failure to reach SEFAZ, it leaves no doubt: the event is not
+// there, and sending the same request again fails the same way. Its
+// message is the one of Err.
+type NotSentError struct {
+	Err error
+}
+
+// Error implements the error interface.
+func (e *NotSentError) Error() string { return e.Err.Error() }
+
+// Unwrap gives Err to errors.Is and errors.As.
+func (e *NotSentError) Unwrap() error { return e.Err }
+
+// notSent wraps the error of a check made before the event is sent.
+func notSent(format string, args ...any) error {
+	return &NotSentError{Err: fmt.Errorf(format, args...)}
+}
+
 // Ciencia sends the Ciência da Operação (event 210210) for the note key on
 // behalf of cnpj, the recipient. It releases the full XML of a note that
 // only came as a summary.
@@ -110,13 +130,13 @@ func (e event) rejected(cStat, motivo string) *RejectedError {
 }
 
 // sendEvent signs e, sends it alone in a lot to the NFeRecepcaoEvento4 at
-// url and reads the answer.
+// url and reads the answer. What fails before the call is a NotSentError.
 func (c *Client) sendEvent(ctx context.Context, url string, e event) (EventResult, error) {
 	if !cnpjRE.MatchString(e.cnpj) {
-		return EventResult{}, fmt.Errorf("CNPJ %q precisa ter 14 dígitos", e.cnpj)
+		return EventResult{}, notSent("CNPJ %q precisa ter 14 dígitos", e.cnpj)
 	}
 	if !keyRE.MatchString(e.key) {
-		return EventResult{}, fmt.Errorf("chave %q precisa ter 44 dígitos", e.key)
+		return EventResult{}, notSent("chave %q precisa ter 44 dígitos", e.key)
 	}
 
 	id := "ID" + e.tipo + e.key + "01"
@@ -128,7 +148,7 @@ func (c *Client) sendEvent(ctx context.Context, url string, e event) (EventResul
 
 	signed, err := SignEnveloped([]byte(evento), id, c.cert)
 	if err != nil {
-		return EventResult{}, fmt.Errorf("assinando o evento: %w", err)
+		return EventResult{}, notSent("assinando o evento: %w", err)
 	}
 
 	lote := fmt.Sprintf(`<envEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><idLote>%d</idLote>%s</envEvento>`,
