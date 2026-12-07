@@ -318,7 +318,8 @@ func (w *wfix) runEvent(t *testing.T, n emit.NFe) {
 
 func registered() dfe.EventResult {
 	return dfe.EventResult{
-		CStat: "135", Motivo: "Evento registrado e vinculado a NF-e", Protocol: "141260000054321",
+		Outcome: dfe.EventOutcomeRegistered,
+		CStat:   "135", Motivo: "Evento registrado e vinculado a NF-e", Protocol: "141260000054321",
 		XML: []byte("<procEventoNFe/>"),
 	}
 }
@@ -365,7 +366,7 @@ func TestWorkerCancelRefusedRestores(t *testing.T) {
 	t.Parallel()
 	w := setupWorker(t,
 		step{method: "Autorizar", res: authorized()},
-		step{method: "Cancelar", err: &dfe.RejectedError{CStat: "501", Motivo: "Rejeição: Prazo de cancelamento superior ao previsto na legislação"}},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeRefused, CStat: "501", Motivo: "Rejeição: Prazo de cancelamento superior ao previsto na legislação"}},
 		step{method: "Cancelar", event: registered()},
 	)
 	n := w.cancelling(t)
@@ -403,8 +404,8 @@ func TestWorkerCancelWaits(t *testing.T) {
 	w := setupWorker(t,
 		step{method: "Autorizar", res: authorized()},
 		step{method: "Cancelar", err: errors.New("NFeRecepcaoEvento: chamando a SEFAZ: dial tcp 10.0.0.1:443: i/o timeout")},
-		step{method: "Cancelar", err: &dfe.RejectedError{CStat: "108", Motivo: "Serviço Paralisado Momentaneamente"}},
-		step{method: "Cancelar", err: &dfe.RejectedError{CStat: "109", Motivo: "Serviço Paralisado sem Previsão"}},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "108", Motivo: "Serviço Paralisado Momentaneamente"}},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "109", Motivo: "Serviço Paralisado sem Previsão"}},
 		step{method: "Cancelar", event: registered()},
 	)
 	n := w.cancelling(t)
@@ -437,6 +438,33 @@ func TestWorkerCancelWaits(t *testing.T) {
 	wantCalls(t, w, "Autorizar", "Cancelar", "Cancelar", "Cancelar", "Cancelar")
 }
 
+// TestWorkerCancelDecidesByOutcome: the worker follows the Outcome the dfe
+// gives and never reads the cStat. The codes here are made up on purpose.
+func TestWorkerCancelDecidesByOutcome(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", res: authorized()},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "901", Motivo: "sem notícia"}},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeAlready, CStat: "902", Motivo: "já feito"}},
+		step{method: "ConsultaProtocolo", res: dfe.AuthResult{Outcome: dfe.OutcomeCancelled, CStat: "101", Motivo: "Cancelamento de NF-e homologado"}},
+	)
+	n := w.cancelling(t)
+
+	w.runEvent(t, n)
+	if e := w.events(t, n)[0]; e.Status != emit.EventQueued || e.CStat != "901" || e.Message != "sem notícia" {
+		t.Fatalf("event = %s cstat %q message %q, want na_fila 901", e.Status, e.CStat, e.Message)
+	}
+	if got := w.get(t, n.ID); got.Status != emit.StatusCancelling {
+		t.Fatalf("note = %s, want cancelando", got.Status)
+	}
+
+	w.runEvent(t, n)
+	if e := w.events(t, n)[0]; e.Status != emit.EventRegistered || e.CStat != "101" {
+		t.Errorf("event = %s cstat %q, want homologado 101", e.Status, e.CStat)
+	}
+	wantCalls(t, w, "Autorizar", "Cancelar", "Cancelar", "ConsultaProtocolo")
+}
+
 // TestWorkerCancelDuplicate: 573 says the event is already at SEFAZ (an
 // earlier round sent it and lost the answer) but brings no receipt, and
 // 218 says the note is already cancelled. The note is asked by key: if
@@ -453,8 +481,8 @@ func TestWorkerCancelDuplicate(t *testing.T) {
 		name string
 		step step
 	}{
-		{"573", step{method: "Cancelar", event: dfe.EventResult{CStat: "573", Motivo: "Rejeição: Duplicidade de evento", Duplicate: true}}},
-		{"218", step{method: "Cancelar", err: &dfe.RejectedError{CStat: "218", Motivo: "Rejeição: NF-e já está cancelada na base de dados da SEFAZ"}}},
+		{"573", step{method: "Cancelar", event: dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", Motivo: "Rejeição: Duplicidade de evento", Duplicate: true}}},
+		{"218", step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeAlready, CStat: "218", Motivo: "Rejeição: NF-e já está cancelada na base de dados da SEFAZ"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -488,7 +516,7 @@ func TestWorkerCancelDuplicate(t *testing.T) {
 // event waits and is tried again.
 func TestWorkerCancelDuplicateStillAuthorized(t *testing.T) {
 	t.Parallel()
-	dup := step{method: "Cancelar", event: dfe.EventResult{CStat: "573", Motivo: "Rejeição: Duplicidade de evento", Duplicate: true}}
+	dup := step{method: "Cancelar", event: dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", Motivo: "Rejeição: Duplicidade de evento", Duplicate: true}}
 	w := setupWorker(t,
 		step{method: "Autorizar", res: authorized()},
 		dup,

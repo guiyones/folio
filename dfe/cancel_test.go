@@ -382,3 +382,44 @@ func TestCheckJustification(t *testing.T) {
 		})
 	}
 }
+
+// TestCancelarOutcome: the dfe says what each answer means for the event,
+// so that the caller never reads a cStat.
+func TestCancelarOutcome(t *testing.T) {
+	tests := []struct {
+		name        string
+		lote, cStat string
+		rejected    bool
+		want        dfe.EventOutcome
+	}{
+		{name: "135-registrado", lote: "128", cStat: "135", want: dfe.EventOutcomeRegistered},
+		{name: "155-fora-de-prazo", lote: "128", cStat: "155", want: dfe.EventOutcomeRegistered},
+		{name: "573-duplicidade", lote: "128", cStat: "573", want: dfe.EventOutcomeAlready},
+		{name: "218-ja-cancelada", lote: "128", cStat: "218", rejected: true, want: dfe.EventOutcomeAlready},
+		{name: "501-prazo", lote: "128", cStat: "501", rejected: true, want: dfe.EventOutcomeRefused},
+		{name: "108-evento", lote: "128", cStat: "108", rejected: true, want: dfe.EventOutcomeUnanswered},
+		{name: "108-lote", lote: "108", rejected: true, want: dfe.EventOutcomeUnanswered},
+		{name: "109-lote", lote: "109", rejected: true, want: dfe.EventOutcomeUnanswered},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _, _, _ := cancelClient(t, answer(cancelReturn(tt.lote, tt.cStat, "motivo")))
+
+			r, err := c.Cancelar(context.Background(), cancelRequest())
+			var rej *dfe.RejectedError
+			switch {
+			case tt.rejected:
+				if !errors.As(err, &rej) {
+					t.Fatalf("err = %v, want a RejectedError", err)
+				}
+				if rej.Outcome != tt.want {
+					t.Errorf("outcome = %v, want %v", rej.Outcome, tt.want)
+				}
+			case err != nil:
+				t.Fatalf("cancelar: %v", err)
+			case r.Outcome != tt.want:
+				t.Errorf("outcome = %v, want %v", r.Outcome, tt.want)
+			}
+		})
+	}
+}

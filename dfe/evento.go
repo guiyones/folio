@@ -25,12 +25,26 @@ const cOrgaoAN = 91
 // saving time since 2019.
 var brazil = time.FixedZone("BRT", -3*60*60)
 
+// EventOutcome is what an answer of NFeRecepcaoEvento means for the event
+// sent. The caller decides by it and never reads a cStat.
+type EventOutcome int
+
+// Outcomes of an event, in an EventResult or in a RejectedError.
+const (
+	EventOutcomeRegistered EventOutcome = iota + 1 // 135, 155: registrado, com o recibo
+	EventOutcomeAlready                            // 573, ou 218 no cancelamento: já estava lá, sem recibo
+	EventOutcomeUnanswered                         // 108, 109: a SEFAZ não disse nada do evento
+	EventOutcomeRefused                            // qualquer outra recusa
+)
+
 // EventResult is the answer of SEFAZ to an event. CStat is 135 or, for a
-// cancellation accepted after the deadline, 155. Duplicate means the event
-// was already registered, which counts as success. XML is the procEventoNFe,
-// the signed event followed by the retEvento; it is nil for a duplicate,
-// whose answer is a refusal and not a receipt.
+// cancellation accepted after the deadline, 155, and Outcome is
+// EventOutcomeRegistered. Duplicate (Outcome EventOutcomeAlready) means the
+// event was already registered, which counts as success. XML is the
+// procEventoNFe, the signed event followed by the retEvento; it is nil for
+// a duplicate, whose answer is a refusal and not a receipt.
 type EventResult struct {
+	Outcome   EventOutcome
 	CStat     string
 	Motivo    string
 	Protocol  string
@@ -38,10 +52,14 @@ type EventResult struct {
 	XML       []byte
 }
 
-// RejectedError is an event SEFAZ refused.
+// RejectedError is an answer of SEFAZ that does not register the event.
+// Outcome says which kind: EventOutcomeRefused, the event was refused;
+// EventOutcomeUnanswered, the service is down and nothing was said about
+// it; EventOutcomeAlready, what the event asks for is already done.
 type RejectedError struct {
-	CStat  string
-	Motivo string
+	Outcome EventOutcome
+	CStat   string
+	Motivo  string
 }
 
 // Error implements the error interface.
@@ -73,6 +91,20 @@ type event struct {
 	at    time.Time
 	det   string   // the children of detEvento, already escaped
 	ok    []string // cStat that mean registered, besides 135
+	done  []string // cStat of a refusal that mean it is already done, besides 573
+}
+
+// rejected is the RejectedError of the answer cStat to e, with what it
+// means for the event.
+func (e event) rejected(cStat, motivo string) *RejectedError {
+	outcome := EventOutcomeRefused
+	switch {
+	case cStat == "108", cStat == "109":
+		outcome = EventOutcomeUnanswered
+	case slices.Contains(e.done, cStat):
+		outcome = EventOutcomeAlready
+	}
+	return &RejectedError{Outcome: outcome, CStat: cStat, Motivo: motivo}
 }
 
 // sendEvent signs e, sends it alone in a lot to the NFeRecepcaoEvento4 at
@@ -133,7 +165,7 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	}
 
 	if cStat := strings.TrimSpace(ret.CStat); cStat != CStatLoteProcessado {
-		return EventResult{}, &RejectedError{CStat: cStat, Motivo: strings.TrimSpace(ret.XMotivo)}
+		return EventResult{}, e.rejected(cStat, strings.TrimSpace(ret.XMotivo))
 	}
 
 	// chNFe and tpEvento are optional in the retEvento. When they come,
@@ -147,6 +179,7 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	}
 
 	r := EventResult{
+		Outcome:  EventOutcomeRegistered,
 		CStat:    strings.TrimSpace(ret.Inf.CStat),
 		Motivo:   strings.TrimSpace(ret.Inf.XMotivo),
 		Protocol: strings.TrimSpace(ret.Inf.NProt),
@@ -154,10 +187,10 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	switch {
 	case r.CStat == CStatEventoOK, slices.Contains(e.ok, r.CStat):
 	case r.CStat == CStatEventoDup:
-		r.Duplicate = true
+		r.Outcome, r.Duplicate = EventOutcomeAlready, true
 		return r, nil
 	default:
-		return EventResult{}, &RejectedError{CStat: r.CStat, Motivo: r.Motivo}
+		return EventResult{}, e.rejected(r.CStat, r.Motivo)
 	}
 
 	retEvento, err := rawElement(data, "retEvento")

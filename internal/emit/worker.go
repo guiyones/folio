@@ -430,10 +430,6 @@ func stuck(n NFe, status Status) bool {
 
 // =============================================================================
 
-// cStat of NFeRecepcaoEvento that say the note is already cancelled at
-// SEFAZ, as a duplicate event does.
-const cStatAlreadyCancelled = "218"
-
 // runEvent sends the cancellation ev of the note n and records what SEFAZ
 // said. Registered (135, 155): the event is homologado and the note
 // cancelada. Refused: the event is recusado, with the reason, and the note
@@ -494,11 +490,11 @@ func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log
 	switch {
 	case errors.As(err, &rejected):
 		log.Info("sefaz answered", "key", n.Key, "cstat", rejected.CStat, "motivo", rejected.Motivo)
-		switch rejected.CStat {
-		case "108", "109":
-			// The service is down: nothing was said about the event.
+		switch rejected.Outcome {
+		case dfe.EventOutcomeUnanswered:
+			// Nothing was said about the event.
 			return waiting(rejected.CStat, rejected.Motivo), nil
-		case cStatAlreadyCancelled:
+		case dfe.EventOutcomeAlready:
 			return w.confirmCancelled(ctx, cn.sefaz, n, rejected.CStat, rejected.Motivo, log), nil
 		}
 		return EventUpdate{Status: EventRefused, CStat: rejected.CStat, Message: rejected.Motivo}, nil
@@ -508,13 +504,12 @@ func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log
 		// then the note is asked by key.
 		log.Warn("cancelar", "key", n.Key, "err", err)
 		return waiting("", msgTransport), nil
-
-	case r.Duplicate:
-		log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
-		return w.confirmCancelled(ctx, cn.sefaz, n, r.CStat, r.Motivo, log), nil
 	}
 
 	log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
+	if r.Outcome == dfe.EventOutcomeAlready {
+		return w.confirmCancelled(ctx, cn.sefaz, n, r.CStat, r.Motivo, log), nil
+	}
 	return EventUpdate{Status: EventRegistered, CStat: r.CStat, Message: r.Motivo, Protocol: r.Protocol, XML: r.XML}, nil
 }
 

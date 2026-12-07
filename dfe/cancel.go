@@ -16,6 +16,10 @@ const (
 	maxJustification = 255
 )
 
+// cStatAlreadyCancelled refuses a cancellation because the note is already
+// cancelled at SEFAZ.
+const cStatAlreadyCancelled = "218"
+
 // protocolRE matches nProt, the 15 digits of an authorization protocol.
 var protocolRE = regexp.MustCompile(`^[0-9]{15}$`)
 
@@ -32,8 +36,10 @@ type CancelRequest struct {
 // authorizer of the emitter's state, not to the Ambiente Nacional. 135 and
 // 155 (accepted after the deadline) are success, with the procEventoNFe in
 // XML; 573 gives Duplicate, the event was already there. Any other answer,
-// such as 501 (deadline over), is a *RejectedError. An invalid request
-// comes back as an error before SEFAZ is called.
+// such as 501 (deadline over), is a *RejectedError, whose Outcome tells a
+// refusal from a service that is down and from 218, the note is already
+// cancelled. An invalid request comes back as an error before SEFAZ is
+// called.
 func (c *Client) Cancelar(ctx context.Context, r CancelRequest) (EventResult, error) {
 	if c.auth == nil {
 		return EventResult{}, ErrNoAuthorizer
@@ -56,7 +62,8 @@ func (c *Client) Cancelar(ctx context.Context, r CancelRequest) (EventResult, er
 		at:    r.At,
 		det: `<descEvento>Cancelamento</descEvento><nProt>` + r.Protocol + `</nProt>` +
 			`<xJust>` + escapeText(r.Justification) + `</xJust>`,
-		ok: []string{CStatEventoLate},
+		ok:   []string{CStatEventoLate},
+		done: []string{cStatAlreadyCancelled},
 	})
 }
 
