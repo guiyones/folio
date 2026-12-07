@@ -502,8 +502,13 @@ func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log
 	switch {
 	case errors.As(err, &notSent):
 		// It never left folio, and the same request fails the same way:
-		// there is nothing to wait for, and no doubt about the note.
+		// there is nothing to wait for, and at the first try no doubt
+		// about the note.
 		log.Error("cancelar: not sent", "key", n.Key, "err", err)
+		if ev.Attempts > 1 {
+			// An earlier try may have registered the event.
+			return w.confirm(ctx, cn.sefaz, n, "", msgCancelNotSent+notSent.Error(), EventRefused, log), nil
+		}
 		return EventUpdate{Status: EventRefused, Message: msgCancelNotSent + notSent.Error()}, nil
 
 	case errors.As(err, &rejected):

@@ -740,6 +740,56 @@ func TestWorkerCancelNotSent(t *testing.T) {
 	wantCalls(t, w, "Autorizar", "Cancelar")
 }
 
+// TestWorkerCancelNotSentAfterRetry: a cancellation folio could not build
+// after an earlier try may come after that try registered the event. As
+// with a refusal, the note is asked by key before the event is recusado.
+func TestWorkerCancelNotSentAfterRetry(t *testing.T) {
+	t.Parallel()
+	const local = `o folio não conseguiu montar o cancelamento: assinando o evento: chave indisponível`
+	cancelled := dfe.AuthResult{Outcome: dfe.OutcomeCancelled, CStat: "101", Motivo: "Cancelamento de NF-e homologado"}
+
+	tests := []struct {
+		name        string
+		consulta    step
+		wantEvent   emit.EventStatus
+		wantCStat   string
+		wantMessage string
+		wantNote    emit.Status
+	}{
+		{"Cancelled", step{method: "ConsultaProtocolo", res: cancelled},
+			emit.EventRegistered, "101", "Cancelamento de NF-e homologado", emit.StatusCancelled},
+		{"StillAuthorized", step{method: "ConsultaProtocolo", res: authorized()},
+			emit.EventRefused, "", local, emit.StatusAuthorized},
+		{"NoAnswer", step{method: "ConsultaProtocolo", err: errors.New("context deadline exceeded")},
+			emit.EventQueued, "", "falha de comunicação com a SEFAZ", emit.StatusCancelling},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := setupWorker(t,
+				step{method: "Autorizar", res: authorized()},
+				step{method: "Cancelar", err: errors.New("i/o timeout")},
+				step{method: "Cancelar", err: &dfe.NotSentError{Err: errors.New("assinando o evento: chave indisponível")}},
+				tt.consulta,
+			)
+			n := w.cancelling(t)
+
+			w.runEvent(t, n)
+			w.runEvent(t, n)
+
+			e := w.events(t, n)[0]
+			if e.Status != tt.wantEvent || e.CStat != tt.wantCStat || e.Message != tt.wantMessage || e.Attempts != 2 {
+				t.Errorf("event = %s cstat %q message %q attempts %d, want %s %q %q", e.Status, e.CStat, e.Message, e.Attempts,
+					tt.wantEvent, tt.wantCStat, tt.wantMessage)
+			}
+			if got := w.get(t, n.ID); got.Status != tt.wantNote {
+				t.Errorf("note = %s, want %s", got.Status, tt.wantNote)
+			}
+			wantCalls(t, w, "Autorizar", "Cancelar", "Cancelar", "ConsultaProtocolo")
+		})
+	}
+}
+
 // TestWorkerCancelDuplicate: 573 says the event is already at SEFAZ (an
 // earlier round sent it and lost the answer) but brings no receipt, and
 // 218 says the note is already cancelled. The note is asked by key: if
