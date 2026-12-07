@@ -41,7 +41,7 @@ func (c *Client) Cancelar(ctx context.Context, r CancelRequest) (EventResult, er
 	if !protocolRE.MatchString(r.Protocol) {
 		return EventResult{}, fmt.Errorf("protocolo %q precisa ter 15 dígitos", r.Protocol)
 	}
-	if err := checkJustification(r.Justification); err != nil {
+	if err := CheckJustification(r.Justification); err != nil {
 		return EventResult{}, err
 	}
 	if r.At.IsZero() {
@@ -60,19 +60,29 @@ func (c *Client) Cancelar(ctx context.Context, r CancelRequest) (EventResult, er
 	})
 }
 
-// checkJustification checks s against TJust. It refuses, instead of
-// fixing, so that what the caller keeps is what SEFAZ got.
-func checkJustification(s string) error {
+// What CheckJustification finds wrong in a justification.
+var (
+	ErrJustificationSpace  = errors.New("justificativa com espaço no começo ou no fim")
+	ErrJustificationChars  = errors.New("justificativa com caractere não aceito pela SEFAZ")
+	ErrJustificationLength = fmt.Errorf("justificativa fora do tamanho, de %d a %d caracteres", minJustification, maxJustification)
+)
+
+// CheckJustification checks s, the reason of a cancellation, against TJust:
+// no space at the ends (ErrJustificationSpace), only characters SEFAZ
+// accepts (ErrJustificationChars) and 15 to 255 of them
+// (ErrJustificationLength). It refuses, instead of fixing, so that what the
+// caller keeps is what SEFAZ got.
+func CheckJustification(s string) error {
 	if s != strings.TrimSpace(s) {
-		return errors.New("justificativa com espaço no começo ou no fim")
+		return ErrJustificationSpace
 	}
 	for _, r := range s {
 		if !sefazRune(r) {
-			return fmt.Errorf("justificativa: caractere não aceito pela SEFAZ: %q", r)
+			return fmt.Errorf("%w: %q", ErrJustificationChars, r)
 		}
 	}
 	if n := utf8.RuneCountInString(s); n < minJustification || n > maxJustification {
-		return fmt.Errorf("justificativa com %s (de %d a %d)", plural(n, "caractere", "caracteres"), minJustification, maxJustification)
+		return fmt.Errorf("%w: tem %d", ErrJustificationLength, n)
 	}
 	return nil
 }

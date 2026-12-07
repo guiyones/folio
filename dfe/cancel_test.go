@@ -354,3 +354,31 @@ func TestEventReturnWithoutKeyAndType(t *testing.T) {
 		t.Errorf("result = %+v, want 135 with the procEventoNFe", r)
 	}
 }
+
+func TestCheckJustification(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want error
+	}{
+		{name: "15", text: "Quinze letras.."},
+		{name: "255", text: strings.Repeat("é", 255)},
+		{name: "14", text: "Quatorze letra", want: dfe.ErrJustificationLength},
+		{name: "256", text: strings.Repeat("a", 256), want: dfe.ErrJustificationLength},
+		{name: "line-break", text: "Pedido cancelado\npelo cliente", want: dfe.ErrJustificationChars},
+		{name: "outside-latin1", text: "Pedido cancelado pelo cliente ✓", want: dfe.ErrJustificationChars},
+		{name: "leading-space", text: " " + justification, want: dfe.ErrJustificationSpace},
+		{name: "trailing-space", text: justification + " ", want: dfe.ErrJustificationSpace},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := dfe.CheckJustification(tt.text)
+			if !errors.Is(err, tt.want) {
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+			if tt.want == nil && err != nil {
+				t.Errorf("err = %v, want none", err)
+			}
+		})
+	}
+}

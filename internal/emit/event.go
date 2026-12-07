@@ -7,18 +7,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 	"uuid"
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/platform/db"
 	"github.com/jmoiron/sqlx"
-)
-
-// Sizes of the justification of a cancellation, the ones of SEFAZ (xJust).
-const (
-	minJustification = 15
-	maxJustification = 255
 )
 
 // EventStatus is where an event of an issued note is in its life.
@@ -75,18 +68,18 @@ type EventUpdate struct {
 
 // CleanJustification returns the reason of a cancellation without the
 // spaces at its ends, or why SEFAZ would refuse it: ErrJustificationLength
-// or ErrJustificationChars. The rule is the one of dfe.Client.Cancelar,
-// which refuses the text instead of fixing it.
+// or ErrJustificationChars. The rule is dfe.CheckJustification, the one
+// dfe.Client.Cancelar applies.
 func CleanJustification(s string) (string, error) {
 	s = strings.TrimSpace(s)
-	for _, r := range s {
-		// Printable Latin-1, as in dfe: space to "~" and NBSP to "ÿ".
-		if (r < ' ' || r > '~') && (r < 0xA0 || r > 0xFF) {
-			return "", ErrJustificationChars
-		}
-	}
-	if n := utf8.RuneCountInString(s); n < minJustification || n > maxJustification {
+	err := dfe.CheckJustification(s)
+	switch {
+	case errors.Is(err, dfe.ErrJustificationLength):
 		return "", ErrJustificationLength
+	case errors.Is(err, dfe.ErrJustificationChars):
+		return "", ErrJustificationChars
+	case err != nil:
+		return "", err
 	}
 	return s, nil
 }
