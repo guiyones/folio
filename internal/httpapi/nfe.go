@@ -299,6 +299,7 @@ func nfeView(n emit.NFe) gen.NFe {
 		TotalCents:  n.TotalCents,
 		IssuedAt:    n.IssuedAt,
 		Stuck:       n.Stuck,
+		CancelStuck: n.CancelStuck,
 		Seq:         n.Seq,
 		CreatedAt:   n.CreatedAt,
 	}

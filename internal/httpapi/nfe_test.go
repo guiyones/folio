@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
@@ -34,6 +35,8 @@ type nfeView struct {
 	TotalCents int64   `json:"total_cents"`
 	Stuck      bool    `json:"stuck"`
 	Seq        int64   `json:"seq"`
+
+	CancelStuck *bool `json:"cancel_stuck"`
 }
 
 type nfeList struct {
@@ -609,10 +612,38 @@ func TestNFeEventsStuck(t *testing.T) {
 		t.Errorf("event before = %+v, want no attempts, not stuck", evs[0])
 	}
 
+	var before nfeView
+	a.get(nfePath(tn.account, "/"+n.ID), tn.key).json(t, &before)
+	if before.CancelStuck == nil || *before.CancelStuck {
+		t.Fatalf("note before = %s, want cancel_stuck false", a.get(nfePath(tn.account, "/"+n.ID), tn.key).body)
+	}
+
 	a.finishCancel(emit.EventUpdate{Status: emit.EventQueued, Message: "falha de comunicação com a SEFAZ", Stuck: true})
 	evs := a.events(tn, n.ID)
 	if evs[0].Status != "na_fila" || evs[0].Attempts != 1 || !evs[0].Stuck || evs[0].Message != "falha de comunicação com a SEFAZ" {
 		t.Errorf("event = %+v, want na_fila, 1 attempt, stuck", evs[0])
+	}
+
+	// Who follows the cursor of the notes sees that the cancellation
+	// stopped, and sees it go back to the queue after the nfe-retry.
+	var page nfeList
+	a.get(nfePath(tn.account, "")+"?after="+itoa(before.Seq), tn.key).json(t, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != n.ID || page.Items[0].Status != "cancelando" ||
+		page.Items[0].CancelStuck == nil || !*page.Items[0].CancelStuck || page.Items[0].Stuck {
+		t.Fatalf("cursor after the event stopped = %+v, want the note with cancel_stuck", page)
+	}
+
+	id, err := uuid.Parse(n.ID)
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if err := a.emit.Retry(context.Background(), id, a.now.Add(time.Hour)); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	var again nfeList
+	a.get(nfePath(tn.account, "")+"?after="+itoa(page.NextAfter), tn.key).json(t, &again)
+	if len(again.Items) != 1 || again.Items[0].CancelStuck == nil || *again.Items[0].CancelStuck {
+		t.Errorf("cursor after the retry = %+v, want the note with cancel_stuck false", again)
 	}
 }
 

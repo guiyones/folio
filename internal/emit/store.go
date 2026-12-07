@@ -43,7 +43,8 @@ const (
 
 // NFe is a note an account asked folio to issue. Serie, Numero, CNF, Key
 // and IssuedAt are set when the worker reserves the number; a rejected note
-// keeps them as history.
+// keeps them as history. Stuck is about the emission; a cancellation that
+// stopped shows in CancelStuck.
 type NFe struct {
 	ID          uuid.UUID
 	AccountID   uuid.UUID
@@ -71,6 +72,11 @@ type NFe struct {
 	Seq         int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+
+	// CancelStuck says the cancellation asked for the note used all its
+	// attempts and waits for an operator (Store.Retry). It is read from
+	// the events, not stored on the note.
+	CancelStuck bool
 }
 
 // DANFEMark returns the mark the DANFE of the note is drawn with, or
@@ -632,7 +638,7 @@ func (s *Store) ForClient(ctx context.Context, clientID, id uuid.UUID) (NFe, err
 
 // Retry gives a stuck note a fresh start: stuck false, attempts 0 and due
 // at now. The same goes for the stuck event of the note, the cancellation
-// that used all its attempts. With neither stuck nothing changes and it
+// that used all its attempts, and the note gets a new seq. With neither stuck nothing changes and it
 // returns ErrNotStuck: zeroing the attempts of something in flight would
 // hand it to a second worker.
 func (s *Store) Retry(ctx context.Context, id uuid.UUID, now time.Time) error {
@@ -641,10 +647,17 @@ func (s *Store) Retry(ctx context.Context, id uuid.UUID, now time.Time) error {
 		stuck = false, attempts = 0, next_try_at = $2, seq = nextval('emit_seq'), updated_at = $2
 	WHERE id = $1 AND stuck`
 
+	// The note of the event gets a new seq, so the cursor shows that its
+	// cancellation is back in the queue; the rows affected are the notes.
 	const qe = `
-	UPDATE emit_events SET
-		stuck = false, attempts = 0, next_try_at = $2, updated_at = $2
-	WHERE nfe_id = $1 AND status = 'na_fila' AND stuck`
+	WITH ev AS (
+		UPDATE emit_events SET
+			stuck = false, attempts = 0, next_try_at = $2, updated_at = $2
+		WHERE nfe_id = $1 AND status = 'na_fila' AND stuck
+		RETURNING nfe_id)
+	UPDATE emit_nfes SET
+		seq = nextval('emit_seq'), updated_at = $2
+	WHERE id IN (SELECT nfe_id FROM ev)`
 
 	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		if _, err := lockNote(ctx, tx, id); err != nil {
@@ -710,7 +723,10 @@ func mapNoteErr(err error) error {
 
 const nfeColumns = `id, account_id, idem_key, body_hash, reference, request, status, serie, numero, cnf,
 	key, issued_at, signed_xml, proc_xml, recibo, protocol, last_cstat, last_message, total_cents,
-	attempts, claim_seq, next_try_at, stuck, seq, created_at, updated_at`
+	attempts, claim_seq, next_try_at, stuck, seq, created_at, updated_at,
+	EXISTS (
+		SELECT 1 FROM emit_events v
+		WHERE v.nfe_id = emit_nfes.id AND v.status = 'na_fila' AND v.stuck) AS cancel_stuck`
 
 type dbNFe struct {
 	ID          string         `db:"id"`
@@ -739,6 +755,7 @@ type dbNFe struct {
 	Seq         int64          `db:"seq"`
 	CreatedAt   time.Time      `db:"created_at"`
 	UpdatedAt   time.Time      `db:"updated_at"`
+	CancelStuck bool           `db:"cancel_stuck"`
 }
 
 func (row dbNFe) toNFe() (NFe, error) {
@@ -773,6 +790,7 @@ func (row dbNFe) toNFe() (NFe, error) {
 		Seq:         row.Seq,
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
+		CancelStuck: row.CancelStuck,
 	}
 	if err := json.Unmarshal(row.Request, &n.Request); err != nil {
 		return NFe{}, fmt.Errorf("decoding the request of note[%s]: %w", row.ID, err)

@@ -671,7 +671,7 @@ components:
       enum: [na_fila, enviando, verificando, autorizada, rejeitada, denegada, cancelando, cancelada]
     NFe:
       type: object
-      required: [id, status, reference, serie, numero, key, protocol, last_cstat, last_message, total_cents, issued_at, stuck, seq, created_at]
+      required: [id, status, reference, serie, numero, key, protocol, last_cstat, last_message, total_cents, issued_at, stuck, cancel_stuck, seq, created_at]
       properties:
         id:
           type: string
@@ -714,6 +714,12 @@ components:
         stuck:
           type: boolean
           description: A nota parou depois de muitas tentativas e espera o suporte
+        cancel_stuck:
+          type: boolean
+          description: |
+            O cancelamento pedido para a nota parou depois de muitas tentativas e
+            espera o suporte (`folio admin nfe-retry`). A nota continua em cancelando;
+            o motivo está no evento, em `GET /nfe/{nfeId}/eventos`.
         seq:
           type: integer
           format: int64

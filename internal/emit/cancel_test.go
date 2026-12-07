@@ -333,6 +333,59 @@ func TestRecordEvent(t *testing.T) {
 	}
 }
 
+// TestEventStuckShowsOnNote: when the cancellation stops, and when Retry
+// puts it back in the queue, the note changes for who follows the cursor:
+// it gets a new seq and says whether its cancellation is stuck.
+func TestEventStuckShowsOnNote(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	f.create(t, "pedido-1", now)
+	n := f.authorize(t, now)
+	n, err := f.st.RequestCancel(ctx, n.ID, justification, now)
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if n.CancelStuck {
+		t.Fatalf("note = %+v after the request, want cancel not stuck", n)
+	}
+	c := f.claim(t, now)
+
+	// Waiting for the next try is not news for the cursor.
+	at := now.Add(time.Minute)
+	wait := emit.EventUpdate{Status: emit.EventQueued, Message: "falha de comunicação com a SEFAZ", NextTryAt: at, ClaimSeq: c.Event.ClaimSeq}
+	if err := f.st.RecordEvent(ctx, c.Event.ID, wait, at); err != nil {
+		t.Fatalf("record event: %v", err)
+	}
+	if got := f.get(t, n.ID); got.Seq != n.Seq || got.CancelStuck {
+		t.Fatalf("note seq %d (was %d) cancel stuck %v after a wait, want the same seq", got.Seq, n.Seq, got.CancelStuck)
+	}
+
+	c = f.claim(t, at)
+	stuck := emit.EventUpdate{Status: emit.EventQueued, Message: "falha de comunicação com a SEFAZ", NextTryAt: at, Stuck: true, ClaimSeq: c.Event.ClaimSeq}
+	if err := f.st.RecordEvent(ctx, c.Event.ID, stuck, at); err != nil {
+		t.Fatalf("record event: %v", err)
+	}
+	stopped := f.get(t, n.ID)
+	if stopped.Status != emit.StatusCancelling || !stopped.CancelStuck || stopped.Stuck || stopped.Seq <= n.Seq || !stopped.UpdatedAt.Equal(at) {
+		t.Fatalf("note = %s cancel stuck %v stuck %v seq %d (was %d) updated %v; want cancelando, cancel stuck, new seq",
+			stopped.Status, stopped.CancelStuck, stopped.Stuck, stopped.Seq, n.Seq, stopped.UpdatedAt)
+	}
+	page, err := f.st.After(ctx, f.acc.ID, n.Seq, 10)
+	if err != nil || len(page) != 1 || page[0].ID != n.ID || !page[0].CancelStuck {
+		t.Fatalf("after %d = %+v, %v; want the note with its cancellation stuck", n.Seq, page, err)
+	}
+
+	later := at.Add(time.Hour)
+	if err := f.st.Retry(ctx, n.ID, later); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	back := f.get(t, n.ID)
+	if back.CancelStuck || back.Seq <= stopped.Seq || !back.UpdatedAt.Equal(later) {
+		t.Errorf("note cancel stuck %v seq %d (was %d) updated %v after retry; want not stuck, new seq", back.CancelStuck, back.Seq, stopped.Seq, back.UpdatedAt)
+	}
+}
+
 // TestRecordEventFence: a worker that overran its lease does not overwrite
 // the worker that claimed the event after it.
 func TestRecordEventFence(t *testing.T) {

@@ -51,7 +51,8 @@ type Event struct {
 // Message, NextTryAt and Stuck replace the stored ones; empty Protocol and XML
 // keep them. EventRegistered makes the note cancelada, with CStat and
 // Message as its last answer; EventRefused puts it back in autorizada, as
-// it was; EventQueued leaves it in cancelando until the next try.
+// it was; EventQueued leaves it in cancelando until the next try, or, with
+// Stuck, until Store.Retry.
 //
 // ClaimSeq is the event's claim_seq as the claim returned it, and fences
 // the write as Result.ClaimSeq does.
@@ -189,7 +190,9 @@ func (s *Store) Events(ctx context.Context, id uuid.UUID) ([]Event, error) {
 }
 
 // RecordEvent stores what the worker learned about the event id and moves
-// its note as EventUpdate says, with the account's emitters row locked. It
+// its note as EventUpdate says, with the account's emitters row locked. An
+// event that got stuck gives its note a new seq, so who follows the cursor
+// sees NFe.CancelStuck. It
 // returns ErrLost, and changes nothing, when the event's claim_seq is no
 // longer u.ClaimSeq or the event is already final.
 func (s *Store) RecordEvent(ctx context.Context, id uuid.UUID, u EventUpdate, now time.Time) error {
@@ -224,6 +227,12 @@ func (s *Store) RecordEvent(ctx context.Context, id uuid.UUID, u EventUpdate, no
 		status = 'autorizada', seq = nextval('emit_seq'), updated_at = $2
 	WHERE id = $1 AND status = 'cancelando'`
 
+	// The event stopped: the note stays as it is, with a new seq.
+	const qs = `
+	UPDATE emit_nfes SET
+		seq = nextval('emit_seq'), updated_at = $2
+	WHERE id = $1 AND status = 'cancelando'`
+
 	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		var accountID string
 		if err := tx.GetContext(ctx, &accountID, ql, id.String()); err != nil {
@@ -246,7 +255,10 @@ func (s *Store) RecordEvent(ctx context.Context, id uuid.UUID, u EventUpdate, no
 		case EventRefused:
 			res, err = tx.ExecContext(ctx, qa, nfeID, now)
 		default:
-			return nil
+			if !u.Stuck {
+				return nil
+			}
+			res, err = tx.ExecContext(ctx, qs, nfeID, now)
 		}
 		if err != nil {
 			return fmt.Errorf("updating note[%s]: %w", nfeID, db.Map(err))
