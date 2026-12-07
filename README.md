@@ -141,6 +141,10 @@ Só nota `autorizada` pode ser cancelada, e o prazo quem confere é a SEFAZ. Pel
 
 Enquanto um cancelamento da conta espera a SEFAZ, as notas novas dessa conta ficam na fila: o folio fala com a SEFAZ uma coisa de cada vez por conta.
 
+- Pedir o cancelamento de novo enquanto o primeiro está na fila responde 202 com a nota, sem criar outro pedido; vale a justificativa do primeiro. Nota já `cancelada` responde 409.
+- Quando o cancelamento para depois das 10 tentativas, a nota passa a mostrar `cancel_stuck: true` (em `GET /nfe/<nfe>` e no cursor de `GET /nfe`), e volta a `false` depois do `nfe-retry`.
+- Se a conta tem outra nota sendo enviada, o cancelamento espera a vez e o evento mostra em `message` "aguardando a nota N da série S terminar". Uma nota parada (`stuck`) não segura o cancelamento.
+
 Pelo terminal:
 
 ```sh
