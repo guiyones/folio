@@ -578,10 +578,19 @@ func TestCancelNFeAPI202(t *testing.T) {
 		t.Fatalf("events = %+v, want one cancellation in the queue", evs)
 	}
 
-	// Asked, and not yet registered: no second cancellation.
-	r = a.cancel(tn, tn.key, n.ID, justification)
-	if r.status != http.StatusConflict || r.errorMessage(t) != "só nota autorizada pode ser cancelada" {
-		t.Errorf("second cancel: status = %d %s", r.status, r.body)
+	// Asked again while the first is in the queue (a retry of the client,
+	// a double click): the same answer, and no second cancellation.
+	r = a.cancel(tn, tn.key, n.ID, "Outro motivo, digitado na segunda vez")
+	if r.status != http.StatusAccepted {
+		t.Fatalf("second cancel: status = %d %s", r.status, r.body)
+	}
+	var again nfeView
+	r.json(t, &again)
+	if again.ID != n.ID || again.Status != "cancelando" || again.Seq != got.Seq {
+		t.Errorf("second cancel = %+v, want the note as it was (seq %d)", again, got.Seq)
+	}
+	if same := a.events(tn, n.ID); len(same) != 1 || same[0].ID != evs[0].ID || same[0].Justification != justification {
+		t.Errorf("events after the second cancel = %+v, want the first one only", same)
 	}
 
 	// Refused by SEFAZ: the reason is on the event, and the note is
@@ -702,6 +711,24 @@ func TestCancelNFeNotAuthorized409(t *testing.T) {
 	tn := a.tenant("cadim", cnpj)
 	a.withEmitter(tn.account)
 	n := a.queued(tn, "pedido-1")
+
+	r := a.cancel(tn, tn.key, n.ID, justification)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "só nota autorizada pode ser cancelada" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+}
+
+// TestCancelNFeCancelled409: a cancelled note is over; asking again is not
+// a repeat of a request in the queue.
+func TestCancelNFeCancelled409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	n := a.authorizedNote(tn)
+	if r := a.cancel(tn, tn.key, n.ID, justification); r.status != http.StatusAccepted {
+		t.Fatalf("cancel: status = %d %s", r.status, r.body)
+	}
+	a.finishCancel(emit.EventUpdate{Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e"})
 
 	r := a.cancel(tn, tn.key, n.ID, justification)
 	if r.status != http.StatusConflict || r.errorMessage(t) != "só nota autorizada pode ser cancelada" {

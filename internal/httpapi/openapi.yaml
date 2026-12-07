@@ -394,6 +394,10 @@ paths:
         seguida. Homologado, a nota fica `cancelada`. Se a SEFAZ recusar (fora do prazo,
         por exemplo), a nota volta a `autorizada` e o motivo fica no evento, em
         `GET /nfe/{nfeId}/eventos`. O prazo é conferido pela SEFAZ.
+
+        Pedir de novo enquanto o cancelamento está na fila responde 202 com a nota,
+        sem criar outro pedido; a justificativa que vale é a do primeiro. Nota já
+        cancelada, ou em qualquer outra situação, responde 409.
       requestBody:
         required: true
         content:
@@ -402,7 +406,7 @@ paths:
               $ref: "#/components/schemas/NFeCancelRequest"
       responses:
         "202":
-          description: O cancelamento entrou na fila; a nota está em cancelando
+          description: O cancelamento entrou na fila, ou já estava nela; a nota está em cancelando
           content:
             application/json:
               schema:

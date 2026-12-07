@@ -73,9 +73,31 @@ func TestRequestCancelOnlyAuthorized(t *testing.T) {
 		t.Errorf("event = %+v", e)
 	}
 
-	// A note being cancelled is not cancelled twice.
+	// A request that comes again while the first is in the queue gets the
+	// note as it is: no second event, and the first justification stays.
+	again, err := f.st.RequestCancel(ctx, n.ID, "Outro motivo, digitado na segunda vez", at.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("second cancel: %v", err)
+	}
+	if again.ID != n.ID || again.Status != emit.StatusCancelling || again.Seq != got.Seq || !again.UpdatedAt.Equal(at) {
+		t.Errorf("second cancel = %s seq %d updated %v; want the note untouched, cancelando seq %d", again.Status, again.Seq, again.UpdatedAt, got.Seq)
+	}
+	if evs := f.events(t, n); len(evs) != 1 || evs[0].ID != e.ID || evs[0].Justification != justification || !evs[0].UpdatedAt.Equal(at) {
+		t.Errorf("events after the second cancel = %+v, want the first one untouched", evs)
+	}
+	// An invalid justification is refused even then.
+	if _, err := f.st.RequestCancel(ctx, n.ID, "curta", at); !errors.Is(err, emit.ErrJustificationLength) {
+		t.Errorf("second cancel with a short justification: %v, want ErrJustificationLength", err)
+	}
+
+	// Once cancelled it is over: there is nothing to cancel.
+	c := f.claim(t, at)
+	done := emit.EventUpdate{Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e", ClaimSeq: c.Event.ClaimSeq}
+	if err := f.st.RecordEvent(ctx, c.Event.ID, done, at); err != nil {
+		t.Fatalf("record event: %v", err)
+	}
 	if _, err := f.st.RequestCancel(ctx, n.ID, justification, at); !errors.Is(err, emit.ErrNotCancellable) {
-		t.Errorf("second cancel: %v, want ErrNotCancellable", err)
+		t.Errorf("cancel of a cancelled note: %v, want ErrNotCancellable", err)
 	}
 	if _, err := f.st.RequestCancel(ctx, uuid.NewV7(), justification, at); !errors.Is(err, emit.ErrNotFound) {
 		t.Errorf("cancel of a note that does not exist: %v, want ErrNotFound", err)

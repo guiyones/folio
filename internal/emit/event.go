@@ -87,9 +87,12 @@ func CleanJustification(s string) (string, error) {
 
 // RequestCancel asks for the cancellation of the note id: the note goes
 // from autorizada to cancelando, with a new seq, and the event enters the
-// queue with the justification cleaned by CleanJustification. It returns
-// ErrNotCancellable for a note in any other situation, ErrNotFound when
-// there is no such note, and the errors of CleanJustification.
+// queue with the justification cleaned by CleanJustification. For a note
+// already in cancelando, with its cancellation in the queue, it changes
+// nothing and returns the note: the request came again, and the first
+// justification stays. It returns ErrNotCancellable for a note in any other
+// situation, ErrNotFound when there is no such note, and the errors of
+// CleanJustification.
 func (s *Store) RequestCancel(ctx context.Context, id uuid.UUID, justification string, now time.Time) (NFe, error) {
 	justification, err := CleanJustification(justification)
 	if err != nil {
@@ -102,6 +105,12 @@ func (s *Store) RequestCancel(ctx context.Context, id uuid.UUID, justification s
 	WHERE id = $1 AND status = 'autorizada'
 	RETURNING ` + nfeColumns
 
+	const qp = `
+	SELECT ` + nfeColumns + ` FROM emit_nfes
+	WHERE id = $1 AND status = 'cancelando' AND EXISTS (
+		SELECT 1 FROM emit_events v
+		WHERE v.nfe_id = emit_nfes.id AND v.type = $2 AND v.status = 'na_fila')`
+
 	const qe = `
 	INSERT INTO emit_events
 		(id, nfe_id, type, justification, status, next_try_at, created_at, updated_at)
@@ -113,10 +122,19 @@ func (s *Store) RequestCancel(ctx context.Context, id uuid.UUID, justification s
 		if _, err := lockNote(ctx, tx, id); err != nil {
 			return err
 		}
-		if err := tx.GetContext(ctx, &row, qn, id.String(), now); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotCancellable
+		err := tx.GetContext(ctx, &row, qn, id.String(), now)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// Not autorizada. If the cancellation is already in the
+			// queue, this is the same request coming again.
+			if err := tx.GetContext(ctx, &row, qp, id.String(), dfe.EventCancel); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrNotCancellable
+				}
+				return fmt.Errorf("querying the note being cancelled: %w", db.Map(err))
 			}
+			return nil
+		case err != nil:
 			return fmt.Errorf("updating note: %w", db.Map(err))
 		}
 		if _, err := tx.ExecContext(ctx, qe, uuid.NewV7().String(), id.String(), dfe.EventCancel, justification, now); err != nil {
