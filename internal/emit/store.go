@@ -671,10 +671,15 @@ func (s *Store) Retry(ctx context.Context, id uuid.UUID, now time.Time) error {
 		if err != nil {
 			return fmt.Errorf("updating event: %w", db.Map(err))
 		}
-		if db.MustAffect(note, ErrNotStuck) == nil {
-			return nil
+		// Unstuck notes plus notes whose event was unstuck.
+		n, err := db.Affected(note, event)
+		if err != nil {
+			return err
 		}
-		return db.MustAffect(event, ErrNotStuck)
+		if n == 0 {
+			return ErrNotStuck
+		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("retry: note[%s]: %w", id, err)
