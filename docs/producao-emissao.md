@@ -32,7 +32,7 @@ go run ./cmd/folio admin emitente --account <conta> --emitente emitente.json --s
 ```
 
 - O `<cliente>` é o mesmo da conta de homologação. O primeiro comando mostra o ID da conta nova: é a `<conta>` dos outros.
-- No segundo, digite a senha quando o terminal pedir. Ela nunca vai escrita no comando.
+- No segundo, digite a senha quando o terminal pedir. Ela nunca vai escrita no comando. A resposta diz `válido até <data>`: se faltar menos de um mês, renove o certificado antes de seguir.
 - A série é a mesma do programa antigo. O próximo número é o último que o programa antigo emitiu, mais 1. Veja esse número no próprio programa ou no último PDF.
 
 Esperado no fim: `emitente gravado: série <série>, próximo número <último número + 1>`.
@@ -80,3 +80,9 @@ pg_dump "$FOLIO_DB_URL" --format=custom --file folio-$(date +%F).dump
 ```
 
 Copie o arquivo para fora da máquina (HD externo ou nuvem). Guarde também o valor de `FOLIO_CERT_KEY` em lugar seguro: sem ele, o certificado guardado no banco não abre.
+
+Para restaurar num banco vazio (máquina nova, por exemplo), com o mesmo `FOLIO_CERT_KEY` de antes:
+
+```sh
+pg_restore --dbname "$FOLIO_DB_URL" --no-owner folio-<data>.dump
+```
