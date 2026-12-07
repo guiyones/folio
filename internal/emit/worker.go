@@ -375,7 +375,10 @@ func (w *Worker) check(ctx context.Context, sefaz SEFAZ, signed []byte, n NFe, l
 	case dfe.OutcomeCancelled:
 		// Authorized, and cancelled outside folio while it was in doubt:
 		// the number is used. CStat and Motivo are the ones of the
-		// consulta; the nfeProc comes when the answer brings the protNFe.
+		// consulta; the nfeProc comes when the answer brings the protNFe
+		// of the authorization, which dfe then wraps. Without it the note
+		// is cancelada with no nfeProc, and the API says so in the 409 of
+		// the XML and of the PDF.
 		return Result{
 			Status: StatusCancelled, CStat: r.CStat, Message: r.Motivo, Protocol: r.Protocol,
 			ProcXML: r.ProcXML, Numbering: AdvanceNumber,

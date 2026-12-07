@@ -812,6 +812,36 @@ func TestNFeXMLSituation(t *testing.T) {
 	want("cancelada")
 }
 
+// TestCancelledWithoutProc409: a note the consulta found cancelled, in an
+// answer without the protNFe, has no nfeProc to deliver or to draw. The
+// 409 of the XML and of the PDF says why.
+func TestCancelledWithoutProc409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.withEmitter(tn.account)
+	n := a.queued(tn, "pedido-1")
+
+	ctx := context.Background()
+	c, ok, err := a.emit.Claim(ctx, a.now.Add(time.Minute), emit.Lease)
+	if err != nil || !ok {
+		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
+	}
+	res := emit.Result{Status: emit.StatusCancelled, CStat: "101", Message: "Cancelamento de NF-e homologado",
+		Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+	if err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	const want = "a SEFAZ não devolveu o XML da autorização desta nota cancelada"
+	for _, doc := range []string{"xml", "pdf"} {
+		r := a.get(nfePath(tn.account, "/"+n.ID+"/"+doc), tn.key)
+		if r.status != http.StatusConflict || r.errorMessage(t) != want {
+			t.Errorf("%s: status = %d %s, want 409 %q", doc, r.status, r.body, want)
+		}
+	}
+}
+
 // TestCancelNFeCancelled409: a cancelled note is over; asking again is not
 // a repeat of a request in the queue.
 func TestCancelNFeCancelled409(t *testing.T) {

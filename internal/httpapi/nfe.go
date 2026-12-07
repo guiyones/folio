@@ -13,6 +13,11 @@ import (
 	"github.com/guiyones/folio/internal/httpapi/gen"
 )
 
+// msgCancelledWithoutProc is the 409 of the XML and of the PDF of a note
+// that is cancelada without nfeProc: the consulta found it cancelled, in an
+// answer without the protNFe of the authorization (see emit.Worker).
+const msgCancelledWithoutProc = "a SEFAZ não devolveu o XML da autorização desta nota cancelada"
+
 // CreateNFe queues the note. The rules of what can be queued are in
 // emit.Queue; here only the request becomes a note.
 func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) (gen.CreateNFeResponseObject, error) {
@@ -86,6 +91,9 @@ func (s *server) GetNFeXML(ctx context.Context, req gen.GetNFeXMLRequestObject) 
 	}
 	if len(n.ProcXML) == 0 {
 		msg := fmt.Sprintf("a nota ainda não tem o XML autorizado (situação %s)", n.Status)
+		if n.Status == emit.StatusCancelled {
+			msg = msgCancelledWithoutProc
+		}
 		return gen.GetNFeXML409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
 	}
 	status := gen.NFeStatus(n.Status)
@@ -107,6 +115,9 @@ func (s *server) GetNFePDF(ctx context.Context, req gen.GetNFePDFRequestObject) 
 	mark, err := n.DANFEMark()
 	if errors.Is(err, emit.ErrNoDANFE) {
 		msg := fmt.Sprintf("%s (situação %s)", emit.ErrNoDANFE, n.Status)
+		if n.Status == emit.StatusCancelled && len(n.ProcXML) == 0 {
+			msg = msgCancelledWithoutProc
+		}
 		return gen.GetNFePDF409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
 	}
 	if err != nil {
