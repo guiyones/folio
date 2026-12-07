@@ -465,6 +465,101 @@ func TestWorkerCancelDecidesByOutcome(t *testing.T) {
 	wantCalls(t, w, "Autorizar", "Cancelar", "Cancelar", "ConsultaProtocolo")
 }
 
+// TestWorkerCancelLotRefusedWaits: a lot refused as a whole (656, 999) and
+// a processed lot without the answer of the event say nothing about the
+// event. It stays in the queue, with what SEFAZ said, and the note in
+// cancelando.
+func TestWorkerCancelLotRefusedWaits(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", res: authorized()},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "656", Motivo: "Rejeição: Consumo Indevido"}},
+		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "128", Motivo: "Lote de evento processado"}},
+		step{method: "Cancelar", event: registered()},
+	)
+	n := w.cancelling(t)
+
+	for i, try := range []struct{ cStat, message string }{
+		{"656", "Rejeição: Consumo Indevido"},
+		{"128", "Lote de evento processado"},
+	} {
+		w.runEvent(t, n)
+		e := w.events(t, n)[0]
+		if e.Status != emit.EventQueued || e.CStat != try.cStat || e.Message != try.message || e.Stuck ||
+			!e.NextTryAt.Equal(w.now.Add(emit.Backoff[i]*time.Minute)) {
+			t.Fatalf("try %d: event = %s cstat %q message %q next %v, want na_fila waiting", i+1, e.Status, e.CStat, e.Message, e.NextTryAt)
+		}
+		if got := w.get(t, n.ID); got.Status != emit.StatusCancelling {
+			t.Fatalf("try %d: note = %s, want cancelando", i+1, got.Status)
+		}
+	}
+
+	w.runEvent(t, n)
+	if got := w.get(t, n.ID); got.Status != emit.StatusCancelled {
+		t.Errorf("note = %s, want cancelada", got.Status)
+	}
+	wantCalls(t, w, "Autorizar", "Cancelar", "Cancelar", "Cancelar")
+}
+
+// TestWorkerCancelRefusedAfterRetry: a refusal that comes after an earlier
+// try may be about an event that try registered (a 501 for the new dhEvento,
+// for example). Before the event is recusado and the note autorizada again,
+// the note is asked by key.
+func TestWorkerCancelRefusedAfterRetry(t *testing.T) {
+	t.Parallel()
+	const motivo = "Rejeição: Prazo de cancelamento superior ao previsto na legislação"
+	cancelled := dfe.AuthResult{Outcome: dfe.OutcomeCancelled, CStat: "101", Motivo: "Cancelamento de NF-e homologado"}
+
+	tests := []struct {
+		name        string
+		consulta    step
+		wantEvent   emit.EventStatus
+		wantCStat   string
+		wantMessage string
+		wantNote    emit.Status
+	}{
+		{"Cancelled", step{method: "ConsultaProtocolo", res: cancelled},
+			emit.EventRegistered, "101", "Cancelamento de NF-e homologado", emit.StatusCancelled},
+		{"StillAuthorized", step{method: "ConsultaProtocolo", res: authorized()},
+			emit.EventRefused, "501", motivo, emit.StatusAuthorized},
+		{"NoAnswer", step{method: "ConsultaProtocolo", err: errors.New("context deadline exceeded")},
+			emit.EventQueued, "501", "falha de comunicação com a SEFAZ", emit.StatusCancelling},
+		{"Unavailable", step{method: "ConsultaProtocolo", res: outcome(dfe.OutcomeUnavailable, "108", "Serviço Paralisado Momentaneamente")},
+			emit.EventQueued, "501", motivo, emit.StatusCancelling},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := setupWorker(t,
+				step{method: "Autorizar", res: authorized()},
+				step{method: "Cancelar", err: errors.New("i/o timeout")},
+				step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeRefused, CStat: "501", Motivo: motivo}},
+				tt.consulta,
+			)
+			n := w.cancelling(t)
+
+			w.runEvent(t, n)
+			w.runEvent(t, n)
+
+			e := w.events(t, n)[0]
+			if e.Status != tt.wantEvent || e.CStat != tt.wantCStat || e.Message != tt.wantMessage || e.Attempts != 2 {
+				t.Errorf("event = %s cstat %q message %q attempts %d, want %s %s %q", e.Status, e.CStat, e.Message, e.Attempts,
+					tt.wantEvent, tt.wantCStat, tt.wantMessage)
+			}
+			if got := w.get(t, n.ID); got.Status != tt.wantNote {
+				t.Errorf("note = %s, want %s", got.Status, tt.wantNote)
+			}
+			wantCalls(t, w, "Autorizar", "Cancelar", "Cancelar", "ConsultaProtocolo")
+			if t.Failed() {
+				return
+			}
+			if c := w.sefaz.calls[3]; c.key != n.Key || len(c.signed) == 0 {
+				t.Errorf("consulta of key %s with %d bytes signed, want %s and the signed note", c.key, len(c.signed), n.Key)
+			}
+		})
+	}
+}
+
 // TestWorkerCancelDuplicate: 573 says the event is already at SEFAZ (an
 // earlier round sent it and lost the answer) but brings no receipt, and
 // 218 says the note is already cancelled. The note is asked by key: if

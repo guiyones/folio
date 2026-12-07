@@ -33,7 +33,7 @@ type EventOutcome int
 const (
 	EventOutcomeRegistered EventOutcome = iota + 1 // 135, 155: registrado, com o recibo
 	EventOutcomeAlready                            // 573, ou 218 no cancelamento: já estava lá, sem recibo
-	EventOutcomeUnanswered                         // 108, 109: a SEFAZ não disse nada do evento
+	EventOutcomeUnanswered                         // 108, 109, lote recusado inteiro: nada foi dito do evento
 	EventOutcomeRefused                            // qualquer outra recusa
 )
 
@@ -53,9 +53,11 @@ type EventResult struct {
 }
 
 // RejectedError is an answer of SEFAZ that does not register the event.
-// Outcome says which kind: EventOutcomeRefused, the event was refused;
-// EventOutcomeUnanswered, the service is down and nothing was said about
-// it; EventOutcomeAlready, what the event asks for is already done.
+// Outcome says which kind: EventOutcomeRefused, the retEvento refused the
+// event; EventOutcomeUnanswered, nothing was said about it (the service is
+// down, the lot was refused as a whole, or it came without the cStat of
+// the event), so it may or may not be registered; EventOutcomeAlready, what
+// the event asks for is already done.
 type RejectedError struct {
 	Outcome EventOutcome
 	CStat   string
@@ -165,7 +167,14 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	}
 
 	if cStat := strings.TrimSpace(ret.CStat); cStat != CStatLoteProcessado {
-		return EventResult{}, e.rejected(cStat, strings.TrimSpace(ret.XMotivo))
+		// The lot was refused as a whole: no retEvento, nothing about e.
+		return EventResult{}, &RejectedError{Outcome: EventOutcomeUnanswered, CStat: cStat, Motivo: strings.TrimSpace(ret.XMotivo)}
+	}
+	if strings.TrimSpace(ret.Inf.CStat) == "" {
+		// A processed lot that does not bring the answer to the event.
+		return EventResult{}, &RejectedError{
+			Outcome: EventOutcomeUnanswered, CStat: CStatLoteProcessado, Motivo: strings.TrimSpace(ret.XMotivo),
+		}
 	}
 
 	// chNFe and tpEvento are optional in the retEvento. When they come,

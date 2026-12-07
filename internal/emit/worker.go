@@ -433,11 +433,13 @@ func stuck(n NFe, status Status) bool {
 // runEvent sends the cancellation ev of the note n and records what SEFAZ
 // said. Registered (135, 155): the event is homologado and the note
 // cancelada. Refused: the event is recusado, with the reason, and the note
-// is autorizada again. Anything that does not say which of the two happened
-// (no answer, SEFAZ down, a duplicate the consulta does not confirm) leaves
-// the event in the queue for another try after the Backoff, and stuck once
-// it used MaxAttempts. The error is
-// what went wrong with folio itself; a lost lease is not one.
+// is autorizada again; after the first try, only once the consulta shows
+// the note still authorized (see confirm). Anything that does not
+// say which of the two happened (no answer, SEFAZ down, a lot refused as a
+// whole, a duplicate the consulta does not confirm) leaves the event in
+// the queue for another try after the Backoff, and stuck once it used
+// MaxAttempts. The error is what went wrong with folio itself; a lost
+// lease is not one.
 func (w *Worker) runEvent(ctx context.Context, n NFe, ev Event, now time.Time) error {
 	log := w.Log.With("event", ev.ID, "nfe", n.ID, "account", n.AccountID, "attempts", ev.Attempts)
 
@@ -495,7 +497,10 @@ func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log
 			// Nothing was said about the event.
 			return waiting(rejected.CStat, rejected.Motivo), nil
 		case dfe.EventOutcomeAlready:
-			return w.confirmCancelled(ctx, cn.sefaz, n, rejected.CStat, rejected.Motivo, log), nil
+			return w.confirm(ctx, cn.sefaz, n, rejected.CStat, rejected.Motivo, EventQueued, log), nil
+		}
+		if ev.Attempts > 1 {
+			return w.confirm(ctx, cn.sefaz, n, rejected.CStat, rejected.Motivo, EventRefused, log), nil
 		}
 		return EventUpdate{Status: EventRefused, CStat: rejected.CStat, Message: rejected.Motivo}, nil
 
@@ -508,18 +513,29 @@ func (w *Worker) cancel(ctx context.Context, n NFe, ev Event, now time.Time, log
 
 	log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
 	if r.Outcome == dfe.EventOutcomeAlready {
-		return w.confirmCancelled(ctx, cn.sefaz, n, r.CStat, r.Motivo, log), nil
+		return w.confirm(ctx, cn.sefaz, n, r.CStat, r.Motivo, EventQueued, log), nil
 	}
 	return EventUpdate{Status: EventRegistered, CStat: r.CStat, Message: r.Motivo, Protocol: r.Protocol, XML: r.XML}, nil
 }
 
-// confirmCancelled asks SEFAZ about the note by key after an answer to the
-// cancellation (cStat, motivo) that says the event or the cancellation is
-// already there, but brings no receipt. If the note shows as cancelled the
-// event is registered, with the cStat and the reason of the consulta and
-// without XML: SEFAZ gave the procEventoNFe to the round that lost it.
-// Otherwise the event waits, with that answer, and is sent again.
-func (w *Worker) confirmCancelled(ctx context.Context, sefaz SEFAZ, n NFe, cStat, motivo string, log *slog.Logger) EventUpdate {
+// confirm asks SEFAZ about the note by key after an answer to the
+// cancellation (cStat, motivo) that does not say, alone, whether the note
+// is cancelled.
+//
+// One kind says the event or the cancellation is already there, but brings
+// no receipt (573, 218). The other is a refusal that is not the answer to
+// the first try: an earlier try may have registered the event and lost the
+// answer, and then the refusal is about a second event (501 for the new
+// dhEvento, for example).
+//
+// If the note shows as cancelled the event is registered, with the cStat
+// and the reason of the consulta and without XML: SEFAZ gave the
+// procEventoNFe to the round that lost it. If it shows as authorized the
+// event gets authorized, the status the caller chose for that: EventRefused
+// when the answer was a refusal, which then stands, and EventQueued when it
+// was a duplicate, sent again. Anything else says neither, and the event
+// waits with that answer.
+func (w *Worker) confirm(ctx context.Context, sefaz SEFAZ, n NFe, cStat, motivo string, authorized EventStatus, log *slog.Logger) EventUpdate {
 	r, err := sefaz.ConsultaProtocolo(ctx, n.SignedXML, n.Key)
 	if err != nil {
 		log.Warn("consultaprotocolo", "key", n.Key, "err", err)
@@ -527,8 +543,11 @@ func (w *Worker) confirmCancelled(ctx context.Context, sefaz SEFAZ, n NFe, cStat
 	}
 	log.Info("sefaz answered", "key", n.Key, "cstat", r.CStat, "motivo", r.Motivo)
 
-	if r.Outcome == dfe.OutcomeCancelled {
+	switch r.Outcome {
+	case dfe.OutcomeCancelled:
 		return EventUpdate{Status: EventRegistered, CStat: r.CStat, Message: r.Motivo}
+	case dfe.OutcomeAuthorized:
+		return EventUpdate{Status: authorized, CStat: cStat, Message: motivo}
 	}
 	return EventUpdate{Status: EventQueued, CStat: cStat, Message: motivo}
 }

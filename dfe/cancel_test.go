@@ -400,6 +400,12 @@ func TestCancelarOutcome(t *testing.T) {
 		{name: "108-evento", lote: "128", cStat: "108", rejected: true, want: dfe.EventOutcomeUnanswered},
 		{name: "108-lote", lote: "108", rejected: true, want: dfe.EventOutcomeUnanswered},
 		{name: "109-lote", lote: "109", rejected: true, want: dfe.EventOutcomeUnanswered},
+		// A lot refused as a whole, or a processed lot whose retEvento has
+		// no cStat, says nothing about the event.
+		{name: "656-lote-consumo-indevido", lote: "656", rejected: true, want: dfe.EventOutcomeUnanswered},
+		{name: "999-lote-erro-nao-catalogado", lote: "999", rejected: true, want: dfe.EventOutcomeUnanswered},
+		{name: "215-lote-schema", lote: "215", rejected: true, want: dfe.EventOutcomeUnanswered},
+		{name: "128-sem-cstat-do-evento", lote: "128", cStat: "", rejected: true, want: dfe.EventOutcomeUnanswered},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -421,5 +427,22 @@ func TestCancelarOutcome(t *testing.T) {
 				t.Errorf("outcome = %v, want %v", r.Outcome, tt.want)
 			}
 		})
+	}
+}
+
+// A processed lot (128) without a retEvento says nothing about the event.
+func TestCancelarLotWithoutRetEvento(t *testing.T) {
+	ret := dfetest.Envelope(`<nfeResultMsg xmlns="http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4">` +
+		`<retEnvEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00"><idLote>1</idLote><tpAmb>2</tpAmb>` +
+		`<cOrgao>41</cOrgao><cStat>128</cStat><xMotivo>Lote de evento processado</xMotivo></retEnvEvento></nfeResultMsg>`)
+	c, _, _, _ := cancelClient(t, answer(ret))
+
+	_, err := c.Cancelar(context.Background(), cancelRequest())
+	var rej *dfe.RejectedError
+	if !errors.As(err, &rej) || rej.Outcome != dfe.EventOutcomeUnanswered {
+		t.Fatalf("err = %v, want a RejectedError that says nothing about the event", err)
+	}
+	if rej.CStat != "128" || rej.Motivo != "Lote de evento processado" {
+		t.Errorf("rejected = %+v, want the cStat and the reason of the lot", rej)
 	}
 }
