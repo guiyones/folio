@@ -780,7 +780,7 @@ func TestNFeEventXMLRegisteredWithout(t *testing.T) {
 	a.finishCancel(emit.EventUpdate{Status: emit.EventRegistered, CStat: "101", Message: "Cancelamento de NF-e homologado"})
 
 	r := a.get(nfePath(tn.account, "/"+n.ID+"/eventos/"+ev.ID+"/xml"), tn.key)
-	if r.status != http.StatusConflict || r.errorMessage(t) != "o evento ainda não tem XML (situação homologado)" {
+	if r.status != http.StatusConflict || r.errorMessage(t) != "a SEFAZ confirmou o cancelamento pela consulta e não devolveu o XML do evento" {
 		t.Errorf("status = %d %s", r.status, r.body)
 	}
 }

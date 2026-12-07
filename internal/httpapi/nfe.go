@@ -212,9 +212,17 @@ func (s *server) GetNFeEventXML(ctx context.Context, req gen.GetNFeEventXMLReque
 	}
 
 	e := events[i]
-	if e.Status != emit.EventRegistered || len(e.XML) == 0 {
-		msg := fmt.Sprintf("o evento ainda não tem XML (situação %s)", e.Status)
-		return gen.GetNFeEventXML409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}, nil
+	conflict := func(msg string) gen.GetNFeEventXMLResponseObject {
+		return gen.GetNFeEventXML409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}
+	}
+	switch {
+	case e.Status != emit.EventRegistered:
+		return conflict(fmt.Sprintf("o evento ainda não tem XML (situação %s)", e.Status)), nil
+	case len(e.XML) == 0:
+		// Registered by the consulta of the note: SEFAZ gave the
+		// procEventoNFe to a round that lost the answer, and it will not
+		// come again.
+		return conflict("a SEFAZ confirmou o cancelamento pela consulta e não devolveu o XML do evento"), nil
 	}
 	return gen.GetNFeEventXML200ApplicationxmlResponse{
 		Body:          bytes.NewReader(e.XML),
