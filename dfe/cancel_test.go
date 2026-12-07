@@ -314,3 +314,43 @@ func TestEventReturnOfOtherEvent(t *testing.T) {
 		})
 	}
 }
+
+// A refusal or a duplicate about another note says nothing about the event
+// sent: it is an error, not a RejectedError nor a Duplicate.
+func TestEventReturnOfOtherEventRefused(t *testing.T) {
+	other := strings.Repeat("9", 44)
+
+	for _, cStat := range []string{"573", "501"} {
+		t.Run(cStat, func(t *testing.T) {
+			ret := bytes.Replace(cancelReturn("128", cStat, "motivo"),
+				[]byte("<chNFe>"+key+"</chNFe>"), []byte("<chNFe>"+other+"</chNFe>"), 1)
+			c, _, _, _ := cancelClient(t, answer(ret))
+
+			r, err := c.Cancelar(context.Background(), cancelRequest())
+			if err == nil {
+				t.Fatalf("cancelar = %+v, want an error", r)
+			}
+			var rej *dfe.RejectedError
+			if errors.As(err, &rej) {
+				t.Errorf("err = %v, must not be a RejectedError: SEFAZ said nothing about the event", err)
+			}
+		})
+	}
+}
+
+// chNFe and tpEvento are optional in the retEvento: when SEFAZ leaves them
+// out there is nothing to compare, and the answer is the one of the event.
+func TestEventReturnWithoutKeyAndType(t *testing.T) {
+	ret := cancelReturn("128", "135", "Evento registrado e vinculado a NF-e")
+	ret = bytes.Replace(ret, []byte("<chNFe>"+key+"</chNFe>"), nil, 1)
+	ret = bytes.Replace(ret, []byte("<tpEvento>110111</tpEvento>"), nil, 1)
+	c, _, _, _ := cancelClient(t, answer(ret))
+
+	r, err := c.Cancelar(context.Background(), cancelRequest())
+	if err != nil {
+		t.Fatalf("cancelar: %v", err)
+	}
+	if r.CStat != "135" || len(r.XML) == 0 {
+		t.Errorf("result = %+v, want 135 with the procEventoNFe", r)
+	}
+}

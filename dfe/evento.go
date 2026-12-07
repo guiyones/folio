@@ -136,6 +136,16 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 		return EventResult{}, &RejectedError{CStat: cStat, Motivo: strings.TrimSpace(ret.XMotivo)}
 	}
 
+	// chNFe and tpEvento are optional in the retEvento. When they come,
+	// they have to be the ones sent, whatever the cStat: a refusal or a
+	// duplicate of another event is not about e either.
+	if key := strings.TrimSpace(ret.Inf.ChNFe); key != "" && key != e.key {
+		return EventResult{}, fmt.Errorf("o retEvento é da chave %q, e o evento enviado é da chave %s", key, e.key)
+	}
+	if tipo := strings.TrimSpace(ret.Inf.Tipo); tipo != "" && tipo != e.tipo {
+		return EventResult{}, fmt.Errorf("o retEvento é do evento %q, e o enviado é o %s", tipo, e.tipo)
+	}
+
 	r := EventResult{
 		CStat:    strings.TrimSpace(ret.Inf.CStat),
 		Motivo:   strings.TrimSpace(ret.Inf.XMotivo),
@@ -148,13 +158,6 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 		return r, nil
 	default:
 		return EventResult{}, &RejectedError{CStat: r.CStat, Motivo: r.Motivo}
-	}
-
-	if key := strings.TrimSpace(ret.Inf.ChNFe); key != e.key {
-		return EventResult{}, fmt.Errorf("o retEvento é da chave %q, e o evento enviado é da chave %s", key, e.key)
-	}
-	if tipo := strings.TrimSpace(ret.Inf.Tipo); tipo != e.tipo {
-		return EventResult{}, fmt.Errorf("o retEvento é do evento %q, e o enviado é o %s", tipo, e.tipo)
 	}
 
 	retEvento, err := rawElement(data, "retEvento")
