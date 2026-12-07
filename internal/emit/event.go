@@ -135,8 +135,21 @@ func (s *Store) RequestCancel(ctx context.Context, id uuid.UUID, justification s
 }
 
 // Events returns the events of the note id, oldest first.
+//
+// An event in the queue that is not stuck, while a note of the account is
+// in enviando or verificando and not stuck either, cannot be claimed (see
+// Claim). Its Message then says which note it waits for, in place of the
+// stored one, which is of an earlier reason or empty. Nothing is written:
+// the message goes away with the note in flight.
 func (s *Store) Events(ctx context.Context, id uuid.UUID) ([]Event, error) {
 	const q = `SELECT ` + eventColumns + ` FROM emit_events WHERE nfe_id = $1 ORDER BY created_at, id`
+
+	const qf = `
+	SELECT COALESCE(m.serie, 0) AS serie, COALESCE(m.numero, 0) AS numero FROM emit_nfes m
+	JOIN emit_nfes n ON n.account_id = m.account_id
+	WHERE n.id = $1 AND m.status IN ('enviando', 'verificando') AND NOT m.stuck
+	ORDER BY m.created_at, m.id
+	LIMIT 1`
 
 	var rows []dbEvent
 	if err := s.db.SelectContext(ctx, &rows, q, id.String()); err != nil {
@@ -144,12 +157,33 @@ func (s *Store) Events(ctx context.Context, id uuid.UUID) ([]Event, error) {
 	}
 
 	events := make([]Event, 0, len(rows))
+	held := false
 	for _, row := range rows {
 		e, err := row.toEvent()
 		if err != nil {
 			return nil, fmt.Errorf("events: %w", err)
 		}
+		held = held || (e.Status == EventQueued && !e.Stuck)
 		events = append(events, e)
+	}
+	if !held {
+		return events, nil
+	}
+
+	var flying struct {
+		Serie  int   `db:"serie"`
+		Numero int64 `db:"numero"`
+	}
+	switch err := s.db.GetContext(ctx, &flying, qf, id.String()); {
+	case errors.Is(err, sql.ErrNoRows):
+		return events, nil
+	case err != nil:
+		return nil, fmt.Errorf("events: note in flight of the account of note[%s]: %w", id, db.Map(err))
+	}
+	for i, e := range events {
+		if e.Status == EventQueued && !e.Stuck {
+			events[i].Message = fmt.Sprintf("aguardando a nota %d da série %d terminar", flying.Numero, flying.Serie)
+		}
 	}
 	return events, nil
 }

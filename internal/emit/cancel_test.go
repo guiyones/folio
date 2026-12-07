@@ -191,6 +191,84 @@ func TestClaimEventOneAtATime(t *testing.T) {
 	}
 }
 
+// TestClaimEventPastStuckNote: a note in flight that is stuck waits for an
+// operator, maybe for days, and the deadline of a cancellation does not: the
+// stuck note no longer holds the events of the account. It still holds the
+// notes in the queue.
+func TestClaimEventPastStuckNote(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	f.create(t, "pedido-1", now)
+	a := f.authorize(t, now)
+
+	f.create(t, "pedido-2", now)
+	flying := f.claim(t, now)
+	stuck := emit.Result{Status: emit.StatusChecking, Message: "falha de comunicação com a SEFAZ", NextTryAt: now, Stuck: true, ClaimSeq: flying.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, flying.NFe.ID, stuck, now); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	f.create(t, "pedido-3", now)
+
+	if _, err := f.st.RequestCancel(ctx, a.ID, justification, now); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if evs := f.events(t, a); evs[0].Message != "" {
+		t.Errorf("event message = %q with only a stuck note in flight, want none", evs[0].Message)
+	}
+
+	at := now.Add(time.Minute)
+	c := f.claim(t, at)
+	if c.Event == nil || c.NFe.ID != a.ID {
+		t.Fatalf("claimed note %s event %v, want the cancellation of %s", c.NFe.ID, c.Event != nil, a.ID)
+	}
+	done := emit.EventUpdate{Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e", ClaimSeq: c.Event.ClaimSeq}
+	if err := f.st.RecordEvent(ctx, c.Event.ID, done, at); err != nil {
+		t.Fatalf("record event: %v", err)
+	}
+
+	// The queue still waits for the stuck note.
+	if got, ok, err := f.st.Claim(ctx, at.Add(time.Hour), lease); err != nil || ok {
+		t.Errorf("claim with the stuck note: got %s ok %v, %v; want nothing", got.NFe.ID, ok, err)
+	}
+}
+
+// TestEventWaitingForNote: while a note of the account is in flight, and
+// not stuck, the cancellation waits for it, and says so when it is read.
+// The message is not stored.
+func TestEventWaitingForNote(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	f.create(t, "pedido-1", now)
+	a := f.authorize(t, now)
+
+	f.create(t, "pedido-2", now)
+	flying := f.claim(t, now)
+	if _, err := f.st.RequestCancel(ctx, a.ID, justification, now); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+
+	if c, ok, err := f.st.Claim(ctx, now.Add(time.Second), lease); err != nil || ok {
+		t.Fatalf("claim with a note in flight: got note %s event %v ok %v, %v; want nothing", c.NFe.ID, c.Event != nil, ok, err)
+	}
+	evs := f.events(t, a)
+	if len(evs) != 1 || evs[0].Status != emit.EventQueued || evs[0].Message != "aguardando a nota 8 da série 1 terminar" {
+		t.Fatalf("events = %+v, want one na_fila waiting for the note 8 of série 1", evs)
+	}
+
+	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no schema", ClaimSeq: flying.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, flying.NFe.ID, r, now); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if evs := f.events(t, a); evs[0].Message != "" {
+		t.Errorf("event message = %q once the note finished, want none: it is not stored", evs[0].Message)
+	}
+	if c := f.claim(t, now.Add(time.Minute)); c.Event == nil {
+		t.Errorf("claimed note %s, want the event", c.NFe.ID)
+	}
+}
+
 func TestRecordEvent(t *testing.T) {
 	t.Parallel()
 	f := setup(t)

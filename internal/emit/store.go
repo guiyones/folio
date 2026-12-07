@@ -279,10 +279,11 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 // it:
 //
 //   - A note in enviando or verificando holds the account: it is taken
-//     when due and not stuck, and otherwise nothing is (a stuck one waits
-//     for Retry).
-//   - With none, the events in the queue hold the notes of the account,
-//     from the request until their final answer: a due event that is not
+//     when due, and until then nothing is. A stuck one waits for Retry and
+//     holds only the notes in the queue: the events go on, since the
+//     deadline of a cancellation does not wait for an operator.
+//   - With none in the way, the events in the queue hold the notes of the
+//     account, from the request until their final answer: a due event that is not
 //     stuck is taken, and while any event waits, for its next try or stuck
 //     for Retry, no note leaves the queue. So a cancellation and
 //     a note of one account are never at SEFAZ together. Two cancellations
@@ -322,7 +323,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 			WHERE n.account_id = e.account_id AND v.status = 'na_fila' AND v.next_try_at <= $1 AND NOT v.stuck
 				AND NOT EXISTS (
 					SELECT 1 FROM emit_nfes m
-					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando'))
+					WHERE m.account_id = e.account_id AND m.status IN ('enviando', 'verificando') AND NOT m.stuck)
 		) w
 	) d
 	WHERE d.due IS NOT NULL
@@ -399,78 +400,88 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 		}
 		err = tx.GetContext(ctx, &flying, qf, er.AccountID)
 		switch {
-		case err == nil:
-			// A note in doubt holds the account, even stuck: it may have
-			// been authorized, and then its number is used. In a blocked
+		case errors.Is(err, sql.ErrNoRows):
+			flying.ID = ""
+		case err != nil:
+			return fmt.Errorf("querying the note in flight: %w", db.Map(err))
+		}
+
+		if flying.ID != "" && !flying.Stuck {
+			// A note in doubt holds the account: it may have been
+			// authorized, and then its number is used. In a blocked
 			// account it is not taken either.
-			if flying.Stuck || flying.NextTryAt.After(now) || emitter.BlockedReason != "" {
+			if flying.NextTryAt.After(now) || emitter.BlockedReason != "" {
 				return nil
 			}
 			if err := tx.GetContext(ctx, &row, qt, flying.ID, now.Add(lease), now); err != nil {
 				return fmt.Errorf("taking note[%s]: %w", flying.ID, db.Map(err))
 			}
-
-		case errors.Is(err, sql.ErrNoRows):
-			var pending struct {
-				ID        string    `db:"id"`
-				NFeID     string    `db:"nfe_id"`
-				NextTryAt time.Time `db:"next_try_at"`
-				Stuck     bool      `db:"stuck"`
-			}
-			err := tx.GetContext(ctx, &pending, qv, er.AccountID)
-			switch {
-			case err == nil:
-				if pending.Stuck || pending.NextTryAt.After(now) {
-					return nil
-				}
-				var ev dbEvent
-				if err := tx.GetContext(ctx, &ev, qvt, pending.ID, now.Add(lease), now); err != nil {
-					return fmt.Errorf("taking event[%s]: %w", pending.ID, db.Map(err))
-				}
-				event, err := ev.toEvent()
-				if err != nil {
-					return err
-				}
-				if err := tx.GetContext(ctx, &row, qn, pending.NFeID); err != nil {
-					return fmt.Errorf("querying note[%s] of event[%s]: %w", pending.NFeID, pending.ID, db.Map(err))
-				}
-				nfe, err := row.toNFe()
-				if err != nil {
-					return err
-				}
-				c, found = Claimed{NFe: nfe, Emitter: emitter, Event: &event}, true
-				return nil
-			case !errors.Is(err, sql.ErrNoRows):
-				return fmt.Errorf("querying the events in the queue: %w", db.Map(err))
-			}
-
-			if emitter.BlockedReason != "" {
-				return nil
-			}
-
-			var id string
-			if err := tx.GetContext(ctx, &id, qq, er.AccountID, now); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
-				}
-				return fmt.Errorf("querying the queue: %w", db.Map(err))
-			}
-
-			numero := int(emitter.NextNumber)
-			cnf, err := dfe.RandomCNF(numero)
+			nfe, err := row.toNFe()
 			if err != nil {
 				return err
 			}
-			key, err := dfe.AccessKey(dfe.KeyParts{UF: er.UF, At: now, CNPJ: er.CNPJ, Serie: emitter.Serie, Numero: numero, CNF: cnf})
-			if err != nil {
-				return fmt.Errorf("key of note[%s]: %w", id, err)
-			}
-			if err := tx.GetContext(ctx, &row, qr, id, emitter.Serie, emitter.NextNumber, cnf, key, now, now.Add(lease)); err != nil {
-				return fmt.Errorf("reserving number %d for note[%s]: %w", numero, id, db.Map(err))
-			}
+			c, found = Claimed{NFe: nfe, Emitter: emitter}, true
+			return nil
+		}
 
-		default:
-			return fmt.Errorf("querying the note in flight: %w", db.Map(err))
+		// No note in flight, or a stuck one, which waits for Retry and
+		// holds the notes in the queue but not the events.
+		var pending struct {
+			ID        string    `db:"id"`
+			NFeID     string    `db:"nfe_id"`
+			NextTryAt time.Time `db:"next_try_at"`
+			Stuck     bool      `db:"stuck"`
+		}
+		err = tx.GetContext(ctx, &pending, qv, er.AccountID)
+		switch {
+		case err == nil:
+			if pending.Stuck || pending.NextTryAt.After(now) {
+				return nil
+			}
+			var ev dbEvent
+			if err := tx.GetContext(ctx, &ev, qvt, pending.ID, now.Add(lease), now); err != nil {
+				return fmt.Errorf("taking event[%s]: %w", pending.ID, db.Map(err))
+			}
+			event, err := ev.toEvent()
+			if err != nil {
+				return err
+			}
+			if err := tx.GetContext(ctx, &row, qn, pending.NFeID); err != nil {
+				return fmt.Errorf("querying note[%s] of event[%s]: %w", pending.NFeID, pending.ID, db.Map(err))
+			}
+			nfe, err := row.toNFe()
+			if err != nil {
+				return err
+			}
+			c, found = Claimed{NFe: nfe, Emitter: emitter, Event: &event}, true
+			return nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("querying the events in the queue: %w", db.Map(err))
+		}
+
+		if flying.ID != "" || emitter.BlockedReason != "" {
+			return nil
+		}
+
+		var id string
+		if err := tx.GetContext(ctx, &id, qq, er.AccountID, now); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("querying the queue: %w", db.Map(err))
+		}
+
+		numero := int(emitter.NextNumber)
+		cnf, err := dfe.RandomCNF(numero)
+		if err != nil {
+			return err
+		}
+		key, err := dfe.AccessKey(dfe.KeyParts{UF: er.UF, At: now, CNPJ: er.CNPJ, Serie: emitter.Serie, Numero: numero, CNF: cnf})
+		if err != nil {
+			return fmt.Errorf("key of note[%s]: %w", id, err)
+		}
+		if err := tx.GetContext(ctx, &row, qr, id, emitter.Serie, emitter.NextNumber, cnf, key, now, now.Add(lease)); err != nil {
+			return fmt.Errorf("reserving number %d for note[%s]: %w", numero, id, db.Map(err))
 		}
 
 		nfe, err := row.toNFe()
