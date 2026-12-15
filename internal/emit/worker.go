@@ -100,7 +100,7 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	n := c.NFe
 	if c.Event != nil {
 		if err := w.runEvent(ctx, n, *c.Event, now); err != nil {
-			return true, fmt.Errorf("event %s of note %s: %w", c.Event.ID, n.ID, err)
+			return true, fmt.Errorf("run once: event[%s]: note[%s]: %w", c.Event.ID, n.ID, err)
 		}
 		return true, nil
 	}
@@ -111,7 +111,7 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	case errors.Is(err, ErrLost):
 		return true, nil
 	case err != nil:
-		return true, fmt.Errorf("note %s: %w", n.ID, err)
+		return true, fmt.Errorf("run once: note[%s]: %w", n.ID, err)
 	}
 
 	// The wait counts from the answer, not from the claim.
@@ -122,7 +122,7 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	case errors.Is(err, ErrLost):
 		return true, nil
 	case err != nil:
-		return true, fmt.Errorf("note %s: %w", n.ID, err)
+		return true, fmt.Errorf("run once: note[%s]: %w", n.ID, err)
 	}
 	if res.Stuck && res.Numbering != Block {
 		log.Error("nota parada", "message", res.Message)
