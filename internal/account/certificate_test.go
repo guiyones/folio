@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
@@ -173,5 +174,46 @@ func TestOpenCertificateOtherKey(t *testing.T) {
 	b.ID[15] ^= 1
 	if _, err := account.OpenCertificate(b, sc, newBox(t)); err == nil {
 		t.Error("opened a certificate sealed for another account")
+	}
+}
+
+func TestOpenUsable(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := account.NewStore(db)
+	box := newBox(t)
+	ctx := context.Background()
+
+	a, err := st.Create(ctx, newAccount(newClient(t, db, "cadim")), now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, _, err := account.OpenUsable(ctx, st, box, a, now); !errors.Is(err, account.ErrNoCertificate) {
+		t.Errorf("without certificate: err = %v", err)
+	}
+
+	notAfter := now.AddDate(1, 0, 0)
+	pfx, pass := dfetest.NewCert(t, a.CNPJ, notAfter)
+	if _, err := account.UploadCertificate(ctx, st, box, a, pfx, pass, now); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+
+	cert, stored, err := account.OpenUsable(ctx, st, box, a, now)
+	if err != nil || cert.CNPJ != a.CNPJ || !stored.NotAfter.Equal(notAfter) {
+		t.Errorf("in date: cert = %v, stored = %+v, err = %v", cert, stored, err)
+	}
+
+	_, stored, err = account.OpenUsable(ctx, st, box, a, notAfter.Add(time.Second))
+	if !errors.Is(err, account.ErrExpired) || !stored.NotAfter.Equal(notAfter) {
+		t.Errorf("expired: stored = %+v, err = %v", stored, err)
+	}
+
+	other, err := crypt.NewBox("k2", bytes.Repeat([]byte{6}, 32))
+	if err != nil {
+		t.Fatalf("new box: %v", err)
+	}
+	_, stored, err = account.OpenUsable(ctx, st, other, a, now)
+	if !errors.Is(err, account.ErrCannotOpen) || !stored.NotAfter.Equal(notAfter) {
+		t.Errorf("other key: stored = %+v, err = %v", stored, err)
 	}
 }

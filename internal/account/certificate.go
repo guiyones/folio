@@ -10,8 +10,16 @@ import (
 	"github.com/guiyones/folio/internal/platform/crypt"
 )
 
-// ErrExpired is returned when the uploaded certificate is no longer valid.
-var ErrExpired = errors.New("o certificado está vencido")
+// Errors about the certificate of an account.
+var (
+	// ErrExpired is returned when the uploaded or stored certificate is no
+	// longer valid.
+	ErrExpired = errors.New("o certificado está vencido")
+
+	// ErrCannotOpen wraps why a stored certificate did not open, like a
+	// seal from another key.
+	ErrCannotOpen = errors.New("o certificado guardado não abre")
+)
 
 // CNPJMismatchError is returned when the certificate belongs to another
 // CNPJ than the account.
@@ -88,6 +96,27 @@ func OpenCertificate(a Account, sc StoredCert, box *crypt.Box) (*dfe.Certificate
 		return nil, &CNPJMismatchError{Cert: cert.CNPJ, Account: a.CNPJ}
 	}
 	return cert, nil
+}
+
+// OpenUsable reads the stored certificate of a and opens it with box, for
+// a run that talks to SEFAZ at now. The error is ErrNoCertificate when a has
+// none, ErrExpired when it is past its validity, or wraps ErrCannotOpen when
+// it does not open; the stored certificate comes back with the last two, for
+// the log. Any other error is the database's.
+func OpenUsable(ctx context.Context, st *Store, box *crypt.Box, a Account, now time.Time) (*dfe.Certificate, StoredCert, error) {
+	stored, err := st.Certificate(ctx, a.ID)
+	if err != nil {
+		return nil, StoredCert{}, err
+	}
+	if stored.Expired(now) {
+		return nil, stored, ErrExpired
+	}
+
+	cert, err := OpenCertificate(a, stored, box)
+	if err != nil {
+		return nil, stored, fmt.Errorf("%w: %w", ErrCannotOpen, err)
+	}
+	return cert, stored, nil
 }
 
 // label names where a sealed value lives, so it opens only there.

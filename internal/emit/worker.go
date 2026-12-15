@@ -11,6 +11,7 @@ import (
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/platform/crypt"
+	"github.com/guiyones/folio/internal/platform/loop"
 )
 
 // Limits of the worker.
@@ -79,27 +80,7 @@ type Worker struct {
 // Loop sends due notes every tick until ctx is done. Errors are logged and
 // never stop the loop; after an error it waits for the next tick.
 func (w *Worker) Loop(ctx context.Context, tick time.Duration) {
-	t := time.NewTicker(tick)
-	defer t.Stop()
-
-	for {
-		for ctx.Err() == nil {
-			ran, err := w.RunOnce(ctx)
-			if err != nil {
-				w.Log.Error("emit", "err", err)
-				break
-			}
-			if !ran {
-				break
-			}
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	loop.Run(ctx, tick, w.RunOnce, func(err error) { w.Log.Error("emit", "err", err) })
 }
 
 // RunOnce claims one note and takes it one step further: it builds and
@@ -275,23 +256,19 @@ func (w *Worker) connect(ctx context.Context, accountID uuid.UUID, now time.Time
 // certificate opens the account's certificate. problem is the fixed
 // message to store when it cannot be used; the details go to the log.
 func (w *Worker) certificate(ctx context.Context, a account.Account, now time.Time, log *slog.Logger) (*dfe.Certificate, string, error) {
-	stored, err := w.Accounts.Certificate(ctx, a.ID)
+	cert, stored, err := account.OpenUsable(ctx, w.Accounts, w.Box, a, now)
 	switch {
 	case errors.Is(err, account.ErrNoCertificate):
 		log.Error("account without certificate")
 		return nil, msgCertUnavailable, nil
-	case err != nil:
-		return nil, "", err
-	}
-	if stored.Expired(now) {
+	case errors.Is(err, account.ErrExpired):
 		log.Error("certificate expired", "not_after", stored.NotAfter)
 		return nil, msgCertExpired, nil
-	}
-
-	cert, err := account.OpenCertificate(a, stored, w.Box)
-	if err != nil {
+	case errors.Is(err, account.ErrCannotOpen):
 		log.Error("opening certificate", "err", err)
 		return nil, msgCertUnavailable, nil
+	case err != nil:
+		return nil, "", err
 	}
 	return cert, "", nil
 }

@@ -11,6 +11,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/note"
 	"github.com/guiyones/folio/internal/platform/crypt"
+	"github.com/guiyones/folio/internal/platform/loop"
 )
 
 // Limits of the scan.
@@ -66,27 +68,7 @@ type Scanner struct {
 // Loop scans due accounts every tick until ctx is done. Errors are logged
 // and never stop the loop; after an error it waits for the next tick.
 func (s *Scanner) Loop(ctx context.Context, tick time.Duration) {
-	t := time.NewTicker(tick)
-	defer t.Stop()
-
-	for {
-		for ctx.Err() == nil {
-			ran, err := s.RunOnce(ctx)
-			if err != nil {
-				s.Log.Error("scan", "err", err)
-				break
-			}
-			if !ran {
-				break
-			}
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
+	loop.Run(ctx, tick, s.RunOnce, func(err error) { s.Log.Error("scan", "err", err) })
 }
 
 // RunOnce scans one due account. ran is false when no account was due.
@@ -125,19 +107,17 @@ func (s *Scanner) RunOnce(ctx context.Context) (ran bool, err error) {
 // connect opens the certificate and builds the SEFAZ client. problem says
 // why the account cannot be scanned now, like an expired certificate.
 func (s *Scanner) connect(ctx context.Context, a account.Account, now time.Time, log *slog.Logger) (SEFAZ, string, error) {
-	stored, err := s.Accounts.Certificate(ctx, a.ID)
-	if err != nil {
-		return nil, "", err
-	}
-	if stored.Expired(now) {
+	cert, stored, err := account.OpenUsable(ctx, s.Accounts, s.Box, a, now)
+	switch {
+	case errors.Is(err, account.ErrExpired):
 		log.Warn("certificate expired", "not_after", stored.NotAfter)
 		return nil, "certificado vencido", nil
+	case err != nil && !errors.Is(err, account.ErrCannotOpen):
+		return nil, "", err
 	}
 	if stored.ExpiringSoon(now) {
 		log.Warn("certificate expires soon", "not_after", stored.NotAfter)
 	}
-
-	cert, err := account.OpenCertificate(a, stored, s.Box)
 	if err != nil {
 		log.Error("opening certificate", "err", err)
 		return nil, "falha ao abrir o certificado", nil
