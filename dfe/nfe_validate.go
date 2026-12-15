@@ -166,6 +166,11 @@ func validateItem(num int, it Item, add func(string, ...any)) {
 	checkText(fmt.Sprintf("item %d: código", num), it.Code, 1, 60, add)
 	checkText(fmt.Sprintf("item %d: descrição", num), it.Description, 1, 120, add)
 	checkText(fmt.Sprintf("item %d: unidade", num), it.Unit, 1, 6, add)
+	switch {
+	case it.GTIN == "" || it.GTIN == "SEM GTIN":
+	case !allDigits(it.GTIN) || !slices.Contains([]int{8, 12, 13, 14}, len(it.GTIN)):
+		add("item %d: GTIN precisa ter 8, 12, 13 ou 14 dígitos", num)
+	}
 	if !allDigits(it.NCM) || len(it.NCM) != 8 {
 		add("item %d: NCM precisa ter 8 dígitos", num)
 	}

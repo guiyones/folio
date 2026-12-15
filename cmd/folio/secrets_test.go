@@ -35,6 +35,11 @@ func TestRespTecFromEnv(t *testing.T) {
 	if _, err := respTecFromEnv(); err == nil || !strings.Contains(err.Error(), "responsável técnico: CNPJ inválido") {
 		t.Errorf("invalid CNPJ: err = %v", err)
 	}
+	t.Setenv("FOLIO_RESPTEC_CNPJ", "11222333000181")
+	t.Setenv("FOLIO_RESPTEC_FONE", "41300")
+	if _, err := respTecFromEnv(); err == nil || !strings.Contains(err.Error(), "responsável técnico: telefone precisa ter de 6 a 14 dígitos") {
+		t.Errorf("short phone: err = %v", err)
+	}
 }
 
 func TestLoadCert(t *testing.T) {

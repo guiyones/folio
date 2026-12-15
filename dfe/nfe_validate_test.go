@@ -86,6 +86,13 @@ func TestValidateRules(t *testing.T) {
 		{"EmitterCityCode", func(n *dfe.NoteInput, e *dfe.Emitter) { e.Address.CityCode = 41069 }, "código IBGE do município do emitente precisa ter 7 dígitos"},
 		{"RecipientCityUF", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Recipient.Address.CityCode = 4205407 }, "código do município do destinatário não é da UF PR"},
 		{"CFOPInvalid", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Items[0].CFOP = "51" }, "item 1: CFOP 51 inválido"},
+		{"EmitterCEPShort", func(n *dfe.NoteInput, e *dfe.Emitter) { e.Address.CEP = "8001000" }, "emitente: CEP precisa ter 8 dígitos"},
+		{"EmitterCEPNoDigits", func(n *dfe.NoteInput, e *dfe.Emitter) { e.Address.CEP = "abc" }, "emitente: CEP precisa ter 8 dígitos"},
+		{"RecipientCEPLong", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Recipient.Address.CEP = "80420-0000" }, "destinatário: CEP precisa ter 8 dígitos"},
+		{"EmitterPhoneShort", func(n *dfe.NoteInput, e *dfe.Emitter) { e.Address.Phone = "12345" }, "emitente: telefone precisa ter de 6 a 14 dígitos"},
+		{"RecipientPhoneLong", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Recipient.Address.Phone = "123456789012345" }, "destinatário: telefone precisa ter de 6 a 14 dígitos"},
+		{"GTINLength", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Items[0].GTIN = "1234567890" }, "item 1: GTIN precisa ter 8, 12, 13 ou 14 dígitos"},
+		{"GTINDigits", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Items[1].GTIN = "7891234-67895" }, "item 2: GTIN precisa ter 8, 12, 13 ou 14 dígitos"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,6 +124,19 @@ func TestValidateAccepted(t *testing.T) {
 		{"NoPaymentZero", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Payments = []dfe.Payment{{Kind: "90"}} }},
 		{"CarrierCNPJValid", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Transport.CarrierCNPJ = "12345678000195" }},
 		{"CST49", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Items[0].PISCST, n.Items[0].COFINSCST = "49", "49" }},
+		{"CEPAndPhoneEmpty", func(n *dfe.NoteInput, e *dfe.Emitter) {
+			e.Address.CEP, e.Address.Phone, n.Recipient.Address.CEP, n.Recipient.Address.Phone = "", "", "", ""
+		}},
+		{"CEPAndPhoneFormatted", func(n *dfe.NoteInput, e *dfe.Emitter) {
+			e.Address.CEP, e.Address.Phone = "80010-000", "(41) 3000-0000"
+			n.Recipient.Address.Phone = "123456"
+		}},
+		{"PhoneMax", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Recipient.Address.Phone = "12345678901234" }},
+		{"GTINs", func(n *dfe.NoteInput, e *dfe.Emitter) {
+			n.Items[0].GTIN, n.Items[1].GTIN, n.Items[2].GTIN = "12345678", "123456789012", "7891234567895"
+		}},
+		{"GTIN14", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Items[0].GTIN = "17891234567892" }},
+		{"SEMGTIN", func(n *dfe.NoteInput, e *dfe.Emitter) { n.Items[0].GTIN = "SEM GTIN" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

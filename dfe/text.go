@@ -59,13 +59,27 @@ func plural(n int, one, many string) string {
 }
 
 // checkAddress checks the free text of an address against the sizes of
-// TEnderEmi and TEndereco.
+// TEnderEmi and TEndereco, and the CEP and phone, which Build writes with
+// only their digits. An empty CEP or phone is left out of the XML.
 func checkAddress(who string, a Address, add func(string, ...any)) {
 	checkText(who+": logradouro", a.Street, 2, 60, add)
 	checkText(who+": número", a.Number, 1, 60, add)
 	checkText(who+": complemento", a.Complement, 1, 60, add)
 	checkText(who+": bairro", a.District, 2, 60, add)
 	checkText(who+": município", a.CityName, 2, 60, add)
+	if strings.TrimSpace(a.CEP) != "" && len(digits(a.CEP)) != 8 {
+		add("%s: CEP precisa ter 8 dígitos", who)
+	}
+	if strings.TrimSpace(a.Phone) != "" {
+		checkPhone(who, a.Phone, add)
+	}
+}
+
+// checkPhone reports a phone whose digits are not 6 to 14 (TFone).
+func checkPhone(who, phone string, add func(string, ...any)) {
+	if n := len(digits(phone)); n < 6 || n > 14 {
+		add("%s: telefone precisa ter de 6 a 14 dígitos", who)
+	}
 }
 
 // =============================================================================

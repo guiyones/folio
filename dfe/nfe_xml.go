@@ -153,6 +153,7 @@ func checkRespTec(r RespTec) error {
 	}
 	checkText("responsável técnico: contato", r.Contact, 2, 60, add)
 	checkText("responsável técnico: email", r.Email, 6, 60, add)
+	checkPhone("responsável técnico", r.Phone, add)
 	if p != nil {
 		return p
 	}

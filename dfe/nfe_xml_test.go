@@ -297,6 +297,17 @@ func TestBuildRejectsInvalidRespTecCNPJ(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsRespTecPhoneLength(t *testing.T) {
+	for _, phone := range []string{"12345", "(041) 123456-789012", "( )"} {
+		is := exampleIssue(t, dfe.Homologation)
+		is.RespTec.Phone = phone
+		_, err := dfe.Build(is)
+		if err == nil || !strings.Contains(err.Error(), "responsável técnico: telefone precisa ter de 6 a 14 dígitos") {
+			t.Errorf("fone %q: err = %v, want responsável técnico: telefone precisa ter de 6 a 14 dígitos", phone, err)
+		}
+	}
+}
+
 func TestBuildRejectsReservedSerie(t *testing.T) {
 	for _, serie := range []int{890, 920, 999} {
 		is := exampleIssue(t, dfe.Homologation)
