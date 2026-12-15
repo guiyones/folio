@@ -863,20 +863,65 @@ func TestWorkerDialMessageHidesDetail(t *testing.T) {
 	}
 }
 
-func TestWorkerCertExpired(t *testing.T) {
+// TestWorkerSkipsAccountWithoutValidCert: the notes of an account whose
+// certificate expired or was deleted stay where they are, attempts
+// untouched, until a certificate in date comes.
+func TestWorkerSkipsAccountWithoutValidCert(t *testing.T) {
 	t.Parallel()
-	w := setupWorker(t)
+	w := setupWorker(t, step{method: "Autorizar", res: authorized()})
+	ctx := context.Background()
 	n := w.queue(t, "pedido-1")
-	w.now = w.now.AddDate(1, 0, 1) // the certificate of setupWorker lasts a year
 
-	w.run(t)
-	got := w.get(t, n.ID)
-	if got.LastMessage != "certificado vencido" || got.Status != emit.StatusSending || got.SignedXML != nil {
-		t.Errorf("note = %s message %q signed %d bytes, want enviando, the fixed message and nothing signed", got.Status,
-			got.LastMessage, len(got.SignedXML))
+	start := w.now
+	w.now = w.now.AddDate(1, 0, 1) // the certificate of setupWorker lasts a year
+	if w.run(t) {
+		t.Error("ran with the certificate expired")
+	}
+	w.now = start
+	if err := w.worker.Accounts.DeleteCertificate(ctx, w.acc.ID); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if w.run(t) {
+		t.Error("ran without a certificate")
+	}
+	if got := w.get(t, n.ID); got.Status != emit.StatusQueued || got.Attempts != 0 || got.Numero != nil {
+		t.Errorf("note = %s attempts %d numero %v, want na_fila untouched", got.Status, got.Attempts, got.Numero)
 	}
 	if len(w.sefaz.calls) != 0 {
 		t.Errorf("SEFAZ called: %v", w.sefaz.methods())
+	}
+
+	pfx, pass := dfetest.NewCert(t, w.acc.CNPJ, w.now.AddDate(1, 0, 0))
+	if _, err := account.UploadCertificate(ctx, w.worker.Accounts, w.worker.Box, w.acc, pfx, pass, w.now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	w.run(t)
+	wantAuthorized(t, w, n.ID)
+}
+
+// TestWorkerInFlightWaitsForCert: a note already sent waits, without using
+// its attempts, while the account has no certificate in date.
+func TestWorkerInFlightWaitsForCert(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", err: errors.New("timeout")},
+		step{method: "ConsultaProtocolo", res: authorized()},
+	)
+	n := w.queue(t, "pedido-1")
+	w.run(t)
+	if got := w.get(t, n.ID); got.Status != emit.StatusChecking {
+		t.Fatalf("Seeding error: note = %s, want verificando", got.Status)
+	}
+
+	if err := w.worker.Accounts.DeleteCertificate(context.Background(), w.acc.ID); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	w.now = w.now.Add(time.Hour)
+	if w.run(t) {
+		t.Error("ran without a certificate")
+	}
+	if got := w.get(t, n.ID); got.Attempts != 1 {
+		t.Errorf("attempts = %d, want 1", got.Attempts)
 	}
 }
 

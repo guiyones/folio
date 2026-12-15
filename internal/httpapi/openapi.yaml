@@ -254,6 +254,9 @@ paths:
 
         Reenviar o mesmo pedido com a mesma `Idempotency-Key` devolve a mesma nota, sem
         criar outra. A mesma chave com outro conteúdo responde 409.
+
+        Um pedido novo também responde 409, sem nada entrar na fila, quando a conta não
+        tem dados de emitente ou não tem certificado válido (ausente ou vencido).
       parameters:
         - name: Idempotency-Key
           in: header

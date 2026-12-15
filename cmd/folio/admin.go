@@ -194,7 +194,7 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		if err := accounts.DeleteCertificate(ctx, id); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "certificado apagado; a varredura da conta para até um novo envio")
+		fmt.Fprintln(out, "certificado apagado; até um novo envio, a varredura da conta para, a API recusa NF-e nova e as da fila esperam")
 
 	case "nfe-retry":
 		id, err := parseID("--nfe", *nfeID)

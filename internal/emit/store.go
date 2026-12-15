@@ -154,8 +154,9 @@ type Result struct {
 // Queue checks the note against the account's emitter and queues it under
 // idemKey. Nothing invalid reaches the queue: the worker would only fail on
 // it until the note got stuck. It returns ErrNoEmitter for an account with
-// no emitter, the dfe.Problems of a note SEFAZ would refuse, and
-// ErrIdemConflict as Create does.
+// no emitter, ErrNoCertificate for one without a certificate in date, the
+// dfe.Problems of a note SEFAZ would refuse, and ErrIdemConflict as Create
+// does.
 func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, now time.Time) (NFe, error) {
 	body, hash, err := encodeNote(n, reference)
 	if err != nil {
@@ -185,6 +186,16 @@ func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, referen
 	e, err := s.Emitter(ctx, accountID)
 	if err != nil {
 		return NFe{}, fmt.Errorf("queue: %w", err)
+	}
+
+	const qc = `SELECT EXISTS (SELECT 1 FROM certificates WHERE account_id = $1 AND not_after > $2)`
+
+	var certOK bool
+	if err := s.db.GetContext(ctx, &certOK, qc, accountID.String(), now); err != nil {
+		return NFe{}, fmt.Errorf("queue: querying the certificate: %w", db.Map(err))
+	}
+	if !certOK {
+		return NFe{}, fmt.Errorf("queue: %w", ErrNoCertificate)
 	}
 
 	if problems := dfe.Validate(n, e.Data); problems != nil {
@@ -301,6 +312,9 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 //
 // A blocked account sends no note, in the queue or in flight, since its
 // numbering is in doubt; its cancellations go on, as they use no number.
+// An account without a certificate in date sends no note either, in the
+// queue or in flight, and their attempts wait for a new certificate; its
+// cancellations go on, and record the certificate problem, as before.
 //
 // The attempts and claim_seq of what was taken go up, next_try_at moves to
 // now + lease, and the claim commits before returning, so no transaction
@@ -308,13 +322,17 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 // emission. found is false when there is nothing to send.
 func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (c Claimed, found bool, err error) {
 	const ql = `
-	SELECT e.account_id, e.data, e.serie, e.next_number, e.blocked_reason, e.updated_at, a.cnpj, a.uf
+	SELECT e.account_id, e.data, e.serie, e.next_number, e.blocked_reason, e.updated_at, a.cnpj, a.uf, c.cert_ok
 	FROM emitters e
 	JOIN accounts a ON a.id = e.account_id
 	CROSS JOIN LATERAL (
+		SELECT EXISTS (
+			SELECT 1 FROM certificates x WHERE x.account_id = e.account_id AND x.not_after > $1) AS cert_ok
+	) c
+	CROSS JOIN LATERAL (
 		SELECT MIN(w.next_try_at) AS due FROM (
 			SELECT n.next_try_at FROM emit_nfes n
-			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND e.blocked_reason = '' AND (
+			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND e.blocked_reason = '' AND c.cert_ok AND (
 				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
 				OR (n.status = 'na_fila'
 					AND NOT EXISTS (
@@ -384,8 +402,9 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	err = db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		var er struct {
 			dbEmitter
-			CNPJ string `db:"cnpj"`
-			UF   int    `db:"uf"`
+			CNPJ   string `db:"cnpj"`
+			UF     int    `db:"uf"`
+			CertOK bool   `db:"cert_ok"`
 		}
 		if err := tx.GetContext(ctx, &er, ql, now); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -415,8 +434,9 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 		if flying.ID != "" && !flying.Stuck {
 			// A note in doubt holds the account: it may have been
 			// authorized, and then its number is used. In a blocked
-			// account it is not taken either.
-			if flying.NextTryAt.After(now) || emitter.BlockedReason != "" {
+			// account, or one without a certificate in date, it is not
+			// taken either.
+			if flying.NextTryAt.After(now) || emitter.BlockedReason != "" || !er.CertOK {
 				return nil
 			}
 			if err := tx.GetContext(ctx, &row, qt, flying.ID, now.Add(lease), now); err != nil {
@@ -465,7 +485,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 			return fmt.Errorf("querying the events in the queue: %w", db.Map(err))
 		}
 
-		if flying.ID != "" || emitter.BlockedReason != "" {
+		if flying.ID != "" || emitter.BlockedReason != "" || !er.CertOK {
 			return nil
 		}
 

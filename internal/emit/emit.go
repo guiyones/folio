@@ -12,6 +12,10 @@ var (
 	ErrNoEmitter = errors.New("a conta não tem dados de emitente")
 	ErrInvalid   = errors.New("emitente inválido")
 
+	// ErrNoCertificate is returned by Queue for an account without a
+	// certificate in date: no note of it could be signed.
+	ErrNoCertificate = errors.New("a conta não tem certificado válido (ausente ou vencido); a emissão volta quando um novo certificado for enviado")
+
 	ErrIdemConflict = errors.New("esta Idempotency-Key já foi usada com outro conteúdo")
 	ErrNotFound     = errors.New("nota não encontrada")
 

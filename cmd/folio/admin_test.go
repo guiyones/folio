@@ -13,8 +13,10 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
+	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
+	"github.com/jmoiron/sqlx"
 )
 
 var idRE = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -26,6 +28,20 @@ func run(t *testing.T, args ...string) string {
 		t.Fatalf("admin %v: %v\n%s", args, err, out.String())
 	}
 	return out.String()
+}
+
+// putCert stores a certificate row good for a year for the account acc:
+// Claim takes no note of an account without one.
+func putCert(t *testing.T, conn *sqlx.DB, acc string) {
+	t.Helper()
+	now := time.Now().UTC()
+	err := account.NewStore(conn).PutCertificate(context.Background(), uuid.MustParse(acc), account.StoredCert{
+		Holder: "Franquia Ltda", CNPJ: "11222333000181", NotAfter: now.AddDate(1, 0, 0), UploadedAt: now,
+		KeyID: "k1", PFX: []byte{1}, Password: []byte{1},
+	})
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
 }
 
 func TestAdminFlow(t *testing.T) {
@@ -184,6 +200,7 @@ func TestAdminNfeRetryEvent(t *testing.T) {
 	}
 
 	st := emit.NewStore(conn)
+	putCert(t, conn, acc)
 	now := time.Now().UTC().Add(-time.Hour)
 	if _, _, err := st.Create(ctx, uuid.MustParse(acc), "pedido-1", "", n, 4825, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
@@ -249,6 +266,7 @@ func TestAdminNfeRetry(t *testing.T) {
 	accID, clientID := uuid.MustParse(acc), uuid.MustParse(client)
 
 	st := emit.NewStore(conn)
+	putCert(t, conn, acc)
 	now := time.Now().UTC()
 	if _, _, err := st.Create(ctx, accID, "pedido-1", "", n, 4825, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
@@ -326,6 +344,7 @@ func TestAdminEmitenteNumbering(t *testing.T) {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	st := emit.NewStore(conn)
+	putCert(t, conn, acc)
 	now := time.Now().UTC()
 	if _, _, err := st.Create(ctx, uuid.MustParse(acc), "pedido-1", "", n, 4825, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)

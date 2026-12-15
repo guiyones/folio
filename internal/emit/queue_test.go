@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 )
@@ -115,6 +116,36 @@ func TestQueueSameKeySkipsValidation(t *testing.T) {
 	n.NatOp = "DEVOLUCAO"
 	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "PED-0001", n, now); !errors.Is(err, emit.ErrIdemConflict) {
 		t.Errorf("same key, other note: err = %v, want ErrIdemConflict", err)
+	}
+	if got := f.count(t); got != 1 {
+		t.Errorf("rows = %d, want 1", got)
+	}
+}
+
+// An account without a certificate in date gets no new note: the worker
+// could not sign it. A request that comes again still gets its note.
+func TestQueueNoValidCertificate(t *testing.T) {
+	t.Parallel()
+	f, n := setupQueue(t)
+	ctx := context.Background()
+
+	first, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "", n, now)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+
+	putCert(t, f.db, f.acc, now)
+	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-2", "", n, now); !errors.Is(err, emit.ErrNoCertificate) {
+		t.Errorf("expired: err = %v, want ErrNoCertificate", err)
+	}
+	if err := account.NewStore(f.db).DeleteCertificate(ctx, f.acc.ID); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-2", "", n, now); !errors.Is(err, emit.ErrNoCertificate) {
+		t.Errorf("no certificate: err = %v, want ErrNoCertificate", err)
+	}
+	if again, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "", n, now); err != nil || again.ID != first.ID {
+		t.Errorf("same request again = %v, %v; want note %s", again.ID, err, first.ID)
 	}
 	if got := f.count(t); got != 1 {
 		t.Errorf("rows = %d, want 1", got)

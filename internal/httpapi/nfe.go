@@ -46,6 +46,8 @@ func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) 
 		return conflict(emit.ErrIdemConflict.Error()), nil
 	case errors.Is(err, emit.ErrNoEmitter):
 		return conflict(emit.ErrNoEmitter.Error()), nil
+	case errors.Is(err, emit.ErrNoCertificate):
+		return conflict(emit.ErrNoCertificate.Error()), nil
 	case err != nil:
 		return nil, err
 	}

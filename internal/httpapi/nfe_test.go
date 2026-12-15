@@ -45,9 +45,11 @@ type nfeList struct {
 }
 
 // withEmitter gives acc the emitter of docs/exemplos/emitente.json, série 1,
-// next number 1.
+// next number 1, and a certificate row in date: emitter and certificate go
+// together.
 func (a *api) withEmitter(acc account.Account) {
 	a.t.Helper()
+	a.withCert(acc, t0.AddDate(1, 0, 0))
 	raw, err := os.ReadFile("../../docs/exemplos/emitente.json")
 	if err != nil {
 		a.t.Fatalf("Seeding error: %s", err)
@@ -57,6 +59,19 @@ func (a *api) withEmitter(acc account.Account) {
 		a.t.Fatalf("Seeding error: %s", err)
 	}
 	if err := a.emit.PutEmitter(context.Background(), acc, d, 1, 1, t0); err != nil {
+		a.t.Fatalf("Seeding error: %s", err)
+	}
+}
+
+// withCert stores a certificate row for acc that expires at notAfter. The
+// API only looks at whether it is there and in date.
+func (a *api) withCert(acc account.Account, notAfter time.Time) {
+	a.t.Helper()
+	err := a.accounts.PutCertificate(context.Background(), acc.ID, account.StoredCert{
+		Holder: "Franquia Ltda", CNPJ: acc.CNPJ, NotAfter: notAfter, UploadedAt: t0,
+		KeyID: "k1", PFX: []byte{1}, Password: []byte{1},
+	})
+	if err != nil {
 		a.t.Fatalf("Seeding error: %s", err)
 	}
 }
@@ -269,6 +284,28 @@ func TestCreateNFeNoEmitter409(t *testing.T) {
 	r := a.postNFe(tn.account, tn.key, "pedido-1", nota(t, "", nil))
 	if r.status != http.StatusConflict || r.errorMessage(t) != "a conta não tem dados de emitente" {
 		t.Errorf("status = %d %s", r.status, r.body)
+	}
+}
+
+func TestCreateNFeNoValidCertificate409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.withEmitter(tn.account)
+	const want = "a conta não tem certificado válido (ausente ou vencido); a emissão volta quando um novo certificado for enviado"
+
+	a.withCert(tn.account, a.now)
+	r := a.postNFe(tn.account, tn.key, "pedido-1", nota(t, "", nil))
+	if r.status != http.StatusConflict || r.errorMessage(t) != want {
+		t.Errorf("expired: status = %d %s", r.status, r.body)
+	}
+
+	if err := a.accounts.DeleteCertificate(context.Background(), tn.account.ID); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	r = a.postNFe(tn.account, tn.key, "pedido-1", nota(t, "", nil))
+	if r.status != http.StatusConflict || r.errorMessage(t) != want {
+		t.Errorf("no certificate: status = %d %s", r.status, r.body)
 	}
 }
 

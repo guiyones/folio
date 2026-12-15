@@ -24,7 +24,8 @@ func newAccount(t *testing.T, db *sqlx.DB) account.Account {
 	return a
 }
 
-// newClientAccount creates an API client and an account of it with cnpj.
+// newClientAccount creates an API client and an account of it with cnpj,
+// with a certificate row good for a year.
 func newClientAccount(t *testing.T, db *sqlx.DB, cnpj string) (account.Account, uuid.UUID) {
 	t.Helper()
 	client := uuid.NewV7()
@@ -37,7 +38,22 @@ func newClientAccount(t *testing.T, db *sqlx.DB, cnpj string) (account.Account, 
 	if err != nil {
 		t.Fatalf("creating account: %v", err)
 	}
+	putCert(t, db, a, now.AddDate(1, 0, 0))
 	return a, client
+}
+
+// putCert stores a certificate row for a that expires at notAfter. Queue and
+// Claim only look at whether it is there and in date; setupWorker uploads a
+// real one.
+func putCert(t *testing.T, conn *sqlx.DB, a account.Account, notAfter time.Time) {
+	t.Helper()
+	err := account.NewStore(conn).PutCertificate(context.Background(), a.ID, account.StoredCert{
+		Holder: "Franquia Ltda", CNPJ: a.CNPJ, NotAfter: notAfter, UploadedAt: now,
+		KeyID: "k1", PFX: []byte{1}, Password: []byte{1},
+	})
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
 }
 
 func emitter() dfe.Emitter {
