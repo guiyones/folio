@@ -121,7 +121,7 @@ type event struct {
 func (e event) rejected(cStat, motivo string) *RejectedError {
 	outcome := EventOutcomeRefused
 	switch {
-	case cStat == "108", cStat == "109":
+	case cStat == cStatParalisadoMomento, cStat == cStatParalisadoSemPrev:
 		outcome = EventOutcomeUnanswered
 	case slices.Contains(e.done, cStat):
 		outcome = EventOutcomeAlready

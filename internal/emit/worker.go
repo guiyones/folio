@@ -206,7 +206,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 		return w.check(ctx, sefaz, signed, n, log), nil
 	case n.Recibo != "":
 		return w.retrieve(ctx, sefaz, signed, n, log), nil
-	case !fresh && !notReceived(n.LastCStat):
+	case !fresh && !dfe.NotReceived(n.LastCStat):
 		// Signed in an earlier round, and nothing stored says SEFAZ does
 		// not have it: that round may have sent it and lost the answer.
 		// It is asked by key before any resend.
@@ -225,7 +225,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 	if fresh {
 		mark.SignedXML = signed
 	}
-	if notReceived(n.LastCStat) {
+	if dfe.NotReceived(n.LastCStat) {
 		mark.CStat, mark.Message = "", ""
 	}
 	if err := w.record(ctx, n, mark, log); err != nil {
@@ -270,17 +270,6 @@ func (w *Worker) connect(ctx context.Context, accountID uuid.UUID, now time.Time
 		return conn{}, msgDial, nil
 	}
 	return conn{account: a, cert: cert, sefaz: sefaz}, "", nil
-}
-
-// notReceived reports whether cStat, the last answer stored on a note in
-// enviando, says SEFAZ does not have the note: the consulta did not find it
-// (217) or the service refused the lot because it is down (108, 109).
-func notReceived(cStat string) bool {
-	switch cStat {
-	case "217", "108", "109":
-		return true
-	}
-	return false
 }
 
 // certificate opens the account's certificate. problem is the fixed
@@ -413,7 +402,7 @@ func (w *Worker) check(ctx context.Context, sefaz SEFAZ, signed []byte, n NFe, l
 		}
 	case dfe.OutcomeNotFound:
 		// SEFAZ does not have it: the next round sends it again, with the
-		// same key (see notReceived).
+		// same key (see dfe.NotReceived).
 		return Result{Status: StatusSending, CStat: r.CStat, Message: r.Motivo}
 	default:
 		return Result{Status: StatusChecking, CStat: r.CStat, Message: r.Motivo}

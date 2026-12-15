@@ -109,6 +109,18 @@ func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key strin
 	return r, nil
 }
 
+// NotReceived reports whether cStat, the last answer about a note, says
+// SEFAZ does not have it: the lookup did not find the key (217) or the
+// service is down (108, 109). Such a note can be sent again with the same
+// key.
+func NotReceived(cStat string) bool {
+	switch cStat {
+	case cStatNaoConsta, cStatParalisadoMomento, cStatParalisadoSemPrev:
+		return true
+	}
+	return false
+}
+
 // cStat of the protNFe of an authorized note: on time and late.
 const (
 	cStatAutorizado          = "100"

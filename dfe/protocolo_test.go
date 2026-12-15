@@ -216,3 +216,18 @@ func TestIsAuthorized(t *testing.T) {
 		}
 	}
 }
+
+// Only 217 (the lookup did not find the key) and 108 and 109 (the service is
+// down) say SEFAZ does not have the note.
+func TestNotReceived(t *testing.T) {
+	for _, c := range []string{"217", "108", "109"} {
+		if !dfe.NotReceived(c) {
+			t.Errorf("NotReceived(%q) = false, want true", c)
+		}
+	}
+	for _, c := range []string{"", "100", "101", "103", "104", "105", "110", "150", "151", "204", "225", "226", "539", "999", " 217"} {
+		if dfe.NotReceived(c) {
+			t.Errorf("NotReceived(%q) = true, want false", c)
+		}
+	}
+}
