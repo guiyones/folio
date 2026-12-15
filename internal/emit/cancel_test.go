@@ -611,7 +611,7 @@ func TestWorkerCancelWaits(t *testing.T) {
 	t.Parallel()
 	w := setupWorker(t,
 		step{method: "Autorizar", res: authorized()},
-		step{method: "Cancelar", err: errors.New("NFeRecepcaoEvento: chamando a SEFAZ: dial tcp 10.0.0.1:443: i/o timeout")},
+		step{method: "Cancelar", err: errors.New("NFeRecepcaoEvento4: chamando a SEFAZ: dial tcp 10.0.0.1:443: i/o timeout")},
 		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "108", Motivo: "Serviço Paralisado Momentaneamente"}},
 		step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeUnanswered, CStat: "109", Motivo: "Serviço Paralisado sem Previsão"}},
 		step{method: "Cancelar", event: registered()},

@@ -100,10 +100,10 @@ func (c *Client) Autorizar(ctx context.Context, signed []byte) (AuthResult, erro
 	var ret retLote
 	found, err := decodeFirst(data, "retEnviNFe", &ret)
 	if err != nil {
-		return AuthResult{}, fmt.Errorf("lendo retEnviNFe: %w", err)
+		return AuthResult{}, fmt.Errorf("NFeAutorizacao4: lendo retEnviNFe: %w", err)
 	}
 	if !found {
-		return AuthResult{}, errors.New("a resposta não tem retEnviNFe")
+		return AuthResult{}, errors.New("NFeAutorizacao4: a resposta não tem retEnviNFe")
 	}
 
 	r, err := loteResult(data, nfe, key, ret, strings.TrimSpace(ret.InfRec), cStatLoteRecebido)
@@ -143,10 +143,10 @@ func (c *Client) RetAutorizacao(ctx context.Context, signed []byte, recibo strin
 	var ret retLote
 	found, err := decodeFirst(data, "retConsReciNFe", &ret)
 	if err != nil {
-		return AuthResult{}, fmt.Errorf("lendo retConsReciNFe: %w", err)
+		return AuthResult{}, fmt.Errorf("NFeRetAutorizacao4: lendo retConsReciNFe: %w", err)
 	}
 	if !found {
-		return AuthResult{}, errors.New("a resposta não tem retConsReciNFe")
+		return AuthResult{}, errors.New("NFeRetAutorizacao4: a resposta não tem retConsReciNFe")
 	}
 
 	// A lot status other than these is a failure of the receipt lookup (106

@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -42,7 +43,7 @@ func (c *Client) ConsultaCadastro(ctx context.Context, cnpj string) (CadastroRes
 
 	data, err := c.call(ctx, c.auth.ConsultaCadastro, cadastroAction, []byte(body))
 	if err != nil {
-		return CadastroResult{}, fmt.Errorf("CadConsultaCadastro: %w", err)
+		return CadastroResult{}, fmt.Errorf("CadConsultaCadastro4: %w", err)
 	}
 
 	var ret struct {
@@ -67,10 +68,10 @@ func (c *Client) ConsultaCadastro(ctx context.Context, cnpj string) (CadastroRes
 	}
 	found, err := decodeFirst(data, "retConsCad", &ret)
 	if err != nil {
-		return CadastroResult{}, fmt.Errorf("lendo retConsCad: %w", err)
+		return CadastroResult{}, fmt.Errorf("CadConsultaCadastro4: lendo retConsCad: %w", err)
 	}
 	if !found {
-		return CadastroResult{}, fmt.Errorf("a resposta não tem retConsCad")
+		return CadastroResult{}, errors.New("CadConsultaCadastro4: a resposta não tem retConsCad")
 	}
 
 	r := CadastroResult{CStat: strings.TrimSpace(ret.CStat), Motivo: strings.TrimSpace(ret.XMotivo)}

@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -156,7 +157,7 @@ func (c *Client) sendEvent(ctx context.Context, url string, e event) (EventResul
 
 	data, err := c.call(ctx, url, eventoAction, []byte(body))
 	if err != nil {
-		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento: %w", err)
+		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento4: %w", err)
 	}
 
 	return parseEventReturn(data, signed, e)
@@ -179,10 +180,10 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	}
 	found, err := decodeFirst(data, "retEnvEvento", &ret)
 	if err != nil {
-		return EventResult{}, fmt.Errorf("lendo retEnvEvento: %w", err)
+		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento4: lendo retEnvEvento: %w", err)
 	}
 	if !found {
-		return EventResult{}, fmt.Errorf("a resposta não tem retEnvEvento")
+		return EventResult{}, errors.New("NFeRecepcaoEvento4: a resposta não tem retEnvEvento")
 	}
 
 	if cStat := strings.TrimSpace(ret.CStat); cStat != CStatLoteProcessado {
@@ -200,10 +201,10 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	// they have to be the ones sent, whatever the cStat: a refusal or a
 	// duplicate of another event is not about e either.
 	if key := strings.TrimSpace(ret.Inf.ChNFe); key != "" && key != e.key {
-		return EventResult{}, fmt.Errorf("o retEvento é da chave %q, e o evento enviado é da chave %s", key, e.key)
+		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento4: o retEvento é da chave %q, e o evento enviado é da chave %s", key, e.key)
 	}
 	if tipo := strings.TrimSpace(ret.Inf.Tipo); tipo != "" && tipo != e.tipo {
-		return EventResult{}, fmt.Errorf("o retEvento é do evento %q, e o enviado é o %s", tipo, e.tipo)
+		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento4: o retEvento é do evento %q, e o enviado é o %s", tipo, e.tipo)
 	}
 
 	r := EventResult{
@@ -223,7 +224,7 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 
 	retEvento, err := rawElement(data, "retEvento")
 	if err != nil {
-		return EventResult{}, err
+		return EventResult{}, fmt.Errorf("NFeRecepcaoEvento4: %w", err)
 	}
 	r.XML = []byte(`<procEventoNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">` + string(signed) + string(retEvento) + `</procEventoNFe>`)
 

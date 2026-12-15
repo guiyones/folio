@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -71,7 +72,11 @@ func (c *Client) DistNSU(ctx context.Context, uf int, cnpj string, ultNSU int64)
 		return DistResult{}, fmt.Errorf("NFeDistribuicaoDFe: %w", err)
 	}
 
-	return parseDist(data)
+	r, err := parseDist(data)
+	if err != nil {
+		return DistResult{}, fmt.Errorf("NFeDistribuicaoDFe: %w", err)
+	}
+	return r, nil
 }
 
 type retDistDFeInt struct {
@@ -94,10 +99,10 @@ func parseDist(data []byte) (DistResult, error) {
 		return DistResult{}, fmt.Errorf("lendo retDistDFeInt: %w", err)
 	}
 	if !found {
-		return DistResult{}, fmt.Errorf("a resposta não tem retDistDFeInt")
+		return DistResult{}, errors.New("a resposta não tem retDistDFeInt")
 	}
 	if ret.CStat == "" {
-		return DistResult{}, fmt.Errorf("retDistDFeInt sem cStat")
+		return DistResult{}, errors.New("retDistDFeInt sem cStat")
 	}
 
 	r := DistResult{CStat: ret.CStat, Motivo: strings.TrimSpace(ret.XMotivo)}

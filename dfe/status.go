@@ -2,6 +2,7 @@ package dfe
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ func (c *Client) StatusServico(ctx context.Context) (StatusResult, error) {
 
 	data, err := c.call(ctx, c.auth.StatusServico, statusAction, []byte(body))
 	if err != nil {
-		return StatusResult{}, fmt.Errorf("NFeStatusServico: %w", err)
+		return StatusResult{}, fmt.Errorf("NFeStatusServico4: %w", err)
 	}
 
 	var ret struct {
@@ -41,17 +42,17 @@ func (c *Client) StatusServico(ctx context.Context) (StatusResult, error) {
 	}
 	found, err := decodeFirst(data, "retConsStatServ", &ret)
 	if err != nil {
-		return StatusResult{}, fmt.Errorf("lendo retConsStatServ: %w", err)
+		return StatusResult{}, fmt.Errorf("NFeStatusServico4: lendo retConsStatServ: %w", err)
 	}
 	if !found {
-		return StatusResult{}, fmt.Errorf("a resposta não tem retConsStatServ")
+		return StatusResult{}, errors.New("NFeStatusServico4: a resposta não tem retConsStatServ")
 	}
 
 	r := StatusResult{CStat: strings.TrimSpace(ret.CStat), Motivo: strings.TrimSpace(ret.XMotivo), AvgSeconds: ret.TMed}
 	if s := strings.TrimSpace(ret.DhRecbto); s != "" {
 		at, err := time.Parse(time.RFC3339, s)
 		if err != nil {
-			return StatusResult{}, fmt.Errorf("dhRecbto %q: %w", s, err)
+			return StatusResult{}, fmt.Errorf("NFeStatusServico4: dhRecbto %q: %w", s, err)
 		}
 		r.At = at
 	}

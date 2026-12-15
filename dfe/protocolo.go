@@ -62,10 +62,10 @@ func (c *Client) ConsultaProtocolo(ctx context.Context, signed []byte, key strin
 	}
 	found, err := decodeFirst(data, "retConsSitNFe", &ret)
 	if err != nil {
-		return AuthResult{}, fmt.Errorf("lendo retConsSitNFe: %w", err)
+		return AuthResult{}, fmt.Errorf("NFeConsultaProtocolo4: lendo retConsSitNFe: %w", err)
 	}
 	if !found {
-		return AuthResult{}, errors.New("a resposta não tem retConsSitNFe")
+		return AuthResult{}, errors.New("NFeConsultaProtocolo4: a resposta não tem retConsSitNFe")
 	}
 
 	if cStat := strings.TrimSpace(ret.CStat); isCancelled(cStat) {
