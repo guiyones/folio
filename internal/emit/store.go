@@ -17,9 +17,6 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// MaxPage bounds a page of After.
-const MaxPage = 500
-
 // MaxNumber is the last number of a série.
 const MaxNumber = 999999999
 
@@ -626,10 +623,8 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 }
 
 // After returns up to limit notes of the account that changed after the
-// cursor after, oldest change first.
+// cursor after, oldest change first. The caller bounds limit.
 func (s *Store) After(ctx context.Context, accountID uuid.UUID, after int64, limit int) ([]NFe, error) {
-	limit = min(max(limit, 1), MaxPage)
-
 	const q = `SELECT ` + nfeColumns + ` FROM emit_nfes
 	WHERE account_id = $1 AND seq > $2
 	ORDER BY seq
