@@ -200,8 +200,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 				(n.status IN ('enviando', 'verificando') AND NOT n.stuck
 					AND NOT EXISTS (
 						SELECT 1 FROM emit_events v JOIN emit_nfes m ON m.id = v.nfe_id
-						WHERE m.account_id = e.account_id AND v.status = 'na_fila' AND v.attempts > 0
-							AND v.next_try_at > $1 AND NOT v.stuck))
+						WHERE m.account_id = e.account_id AND ` + eventInLease + `))
 				OR (n.status = 'na_fila'
 					AND NOT EXISTS (
 						SELECT 1 FROM emit_nfes m
@@ -230,13 +229,11 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	ORDER BY created_at, id
 	LIMIT 1`
 
-	// An event of the account in its lease: a worker took it, and it may
-	// be at SEFAZ.
 	const qe = `
 	SELECT EXISTS (
 		SELECT 1 FROM emit_events v
 		JOIN emit_nfes n ON n.id = v.nfe_id
-		WHERE n.account_id = $1 AND v.status = 'na_fila' AND v.attempts > 0 AND v.next_try_at > $2 AND NOT v.stuck)`
+		WHERE n.account_id = $2 AND ` + eventInLease + `)`
 
 	// The events in the queue of the account, the ones that can be taken
 	// first: the first row says whether there is one to take or one to
@@ -316,7 +313,7 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 				return nil
 			}
 			var eventOut bool
-			if err := tx.GetContext(ctx, &eventOut, qe, er.AccountID, now); err != nil {
+			if err := tx.GetContext(ctx, &eventOut, qe, now, er.AccountID); err != nil {
 				return fmt.Errorf("querying the events in lease: %w", db.Map(err))
 			}
 			if eventOut {
@@ -455,6 +452,10 @@ func (s *Store) MarkWaitingForCert(ctx context.Context, now time.Time) ([]CertWa
 	}
 	return waits, nil
 }
+
+// eventInLease is an event v that a worker took and whose lease has not
+// ended at $1 (now): it may be at SEFAZ.
+const eventInLease = `v.status = 'na_fila' AND v.attempts > 0 AND v.next_try_at > $1 AND NOT v.stuck`
 
 // dueNote is a note n that the worker would take at $1 (now), if nothing
 // of its account were in the way.
