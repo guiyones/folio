@@ -95,10 +95,9 @@ func TestQueueSameKeySkipsValidation(t *testing.T) {
 		t.Fatalf("queue: %v", err)
 	}
 
-	// The operator stores an emitter no note passes with.
-	e := f.emitter(t)
-	e.Data.IE = ""
-	if err := f.st.PutEmitter(ctx, f.acc, e.Data, e.Serie, e.NextNumber, now); err != nil {
+	// An emitter no note passes with, as one stored before a rule that
+	// PutEmitter now applies.
+	if _, err := f.db.Exec(`UPDATE emitters SET data = jsonb_set(data, '{ie}', '""') WHERE account_id = $1`, f.acc.ID.String()); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-2", "", n, now); err == nil {

@@ -47,21 +47,7 @@ func Validate(n NoteInput, e Emitter) Problems {
 	n, e = n.clean(), e.clean()
 
 	checkText("natureza da operação", n.NatOp, 1, 60, add)
-
-	switch e.CRT {
-	case 1, 4:
-	case 2:
-		add("CRT 2 (Simples com excesso de sublimite) ainda não suportado")
-	case 3:
-		add("regime normal (CRT 3) ainda não suportado")
-	default:
-		add("CRT %d do emitente inválido", e.CRT)
-	}
-	checkText("emitente: nome", e.Name, 2, 60, add)
-	checkText("emitente: nome fantasia", e.Fantasy, 1, 60, add)
-	checkIE("emitente", e.IE, add)
-	checkAddress("emitente", e.Address, add)
-	checkCity("emitente", e.Address, add)
+	validateEmitter(e, add)
 
 	r := n.Recipient
 	if !validCNPJ(r.CNPJ) {
@@ -106,6 +92,33 @@ func Validate(n NoteInput, e Emitter) Problems {
 	checkText("informações complementares", n.Extra, 1, 5000, add)
 	validateTotals(n, add)
 	return p
+}
+
+// ValidateEmitter checks e against what folio can issue today, as Validate
+// does for every note. It returns nil when there is nothing wrong.
+func ValidateEmitter(e Emitter) Problems {
+	var p Problems
+	add := func(format string, args ...any) { p = append(p, fmt.Sprintf(format, args...)) }
+	validateEmitter(e.clean(), add)
+	return p
+}
+
+// validateEmitter reports what is wrong with the emitter e, already clean.
+func validateEmitter(e Emitter, add func(string, ...any)) {
+	switch e.CRT {
+	case 1, 4:
+	case 2:
+		add("CRT 2 (Simples com excesso de sublimite) ainda não suportado")
+	case 3:
+		add("regime normal (CRT 3) ainda não suportado")
+	default:
+		add("CRT %d do emitente inválido", e.CRT)
+	}
+	checkText("emitente: nome", e.Name, 2, 60, add)
+	checkText("emitente: nome fantasia", e.Fantasy, 1, 60, add)
+	checkIE("emitente", e.IE, add)
+	checkAddress("emitente", e.Address, add)
+	checkCity("emitente", e.Address, add)
 }
 
 // checkCity reports an IBGE municipality code that does not have 7 digits

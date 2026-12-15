@@ -368,6 +368,42 @@ func TestWorkerRejectedFreesNumber(t *testing.T) {
 	}
 }
 
+// A note that dfe.Build refuses before it was ever signed is rejeitada with
+// the reason and does not spend its number: no SEFAZ call, and the next
+// note takes the same number.
+func TestWorkerBuildRefusedRejects(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t, step{method: "Autorizar", res: authorized()})
+	// A série the admin no longer accepts, stored before it refused it.
+	if _, err := w.db.Exec(`UPDATE emitters SET serie = 890 WHERE account_id = $1`, w.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	first := w.queue(t, "pedido-1")
+
+	w.run(t)
+	rej := w.get(t, first.ID)
+	const want = "erro ao montar a nota: série 890 inválida: use de 0 a 889 (890 a 999 é reservada)"
+	if rej.Status != emit.StatusRejected || rej.LastMessage != want || rej.LastCStat != "" || rej.Stuck || rej.SignedXML != nil {
+		t.Fatalf("note = %s %q cstat %q stuck %v, want rejeitada with %q", rej.Status, rej.LastMessage, rej.LastCStat, rej.Stuck, want)
+	}
+	if m := w.sefaz.methods(); len(m) != 0 {
+		t.Errorf("sefaz calls = %v, want none", m)
+	}
+	if e := w.emitter(t); e.NextNumber != 7 || e.BlockedReason != "" {
+		t.Errorf("emitter next %d blocked %q, want 7 and not blocked", e.NextNumber, e.BlockedReason)
+	}
+
+	if _, err := w.db.Exec(`UPDATE emitters SET serie = 1 WHERE account_id = $1`, w.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	second := w.queue(t, "pedido-2")
+	w.run(t)
+	got := wantAuthorized(t, w, second.ID)
+	if got.Numero == nil || *got.Numero != 7 {
+		t.Errorf("second numero = %v, want 7", got.Numero)
+	}
+}
+
 func TestWorkerNumberUsedBlocks(t *testing.T) {
 	t.Parallel()
 	w := setupWorker(t,

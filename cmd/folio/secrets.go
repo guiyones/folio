@@ -85,7 +85,8 @@ func sefazRoots() (*x509.CertPool, error) {
 }
 
 // respTecFromEnv reads the technical contact from FOLIO_RESPTEC_CNPJ,
-// _CONTATO, _EMAIL and _FONE, naming the ones that are missing.
+// _CONTATO, _EMAIL and _FONE, naming the ones that are missing, and refuses
+// a contact dfe.Build would refuse in every note.
 func respTecFromEnv() (dfe.RespTec, error) {
 	var r dfe.RespTec
 	vars := []struct {
@@ -105,6 +106,9 @@ func respTecFromEnv() (dfe.RespTec, error) {
 	}
 	if len(missing) > 0 {
 		return dfe.RespTec{}, fmt.Errorf("responsável técnico: faltam as variáveis %s", strings.Join(missing, ", "))
+	}
+	if err := dfe.CheckRespTec(r); err != nil {
+		return dfe.RespTec{}, fmt.Errorf("variáveis FOLIO_RESPTEC_*: %w", err)
 	}
 	return r, nil
 }

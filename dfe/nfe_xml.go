@@ -33,8 +33,8 @@ func Build(is Issue) (Built, error) {
 		return Built{}, fmt.Errorf("ambiente %d inválido", is.Env)
 	}
 	is.Note, is.Emitter, is.RespTec = is.Note.clean(), is.Emitter.clean(), is.RespTec.clean()
-	if is.Serie >= 890 && is.Serie <= 999 {
-		return Built{}, fmt.Errorf("série %d: série 890 a 999 é reservada", is.Serie)
+	if err := CheckSerie(is.Serie); err != nil {
+		return Built{}, err
 	}
 	if p := Validate(is.Note, is.Emitter); p != nil {
 		return Built{}, fmt.Errorf("nota com problemas: %w", p)
@@ -113,6 +113,22 @@ func SignNFe(b Built, cert *Certificate) ([]byte, error) {
 		return nil, fmt.Errorf("assinando a NF-e %s: %w", b.Key, err)
 	}
 	return signed, nil
+}
+
+// CheckSerie refuses a série an NF-e cannot have: below 0, above 999, or
+// in 890 to 999, which is reserved.
+func CheckSerie(serie int) error {
+	if serie < 0 || serie > 889 {
+		return fmt.Errorf("série %d inválida: use de 0 a 889 (890 a 999 é reservada)", serie)
+	}
+	return nil
+}
+
+// CheckRespTec is the check Build makes of the technical contact, for
+// whoever holds it before any note: a contact it refuses would fail every
+// note.
+func CheckRespTec(r RespTec) error {
+	return checkRespTec(r.clean())
 }
 
 // checkRespTec refuses a technical contact with a field missing, naming the

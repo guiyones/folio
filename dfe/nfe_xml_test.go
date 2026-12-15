@@ -302,8 +302,8 @@ func TestBuildRejectsReservedSerie(t *testing.T) {
 		is := exampleIssue(t, dfe.Homologation)
 		is.Serie = serie
 		_, err := dfe.Build(is)
-		if err == nil || !strings.Contains(err.Error(), "série 890 a 999 é reservada") {
-			t.Errorf("série %d: err = %v, want série 890 a 999 é reservada", serie, err)
+		if err == nil || !strings.Contains(err.Error(), "890 a 999 é reservada") {
+			t.Errorf("série %d: err = %v, want 890 a 999 é reservada", serie, err)
 		}
 	}
 	is := exampleIssue(t, dfe.Homologation)

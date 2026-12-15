@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -107,6 +108,47 @@ func TestPutEmitterWrongUF(t *testing.T) {
 	d.Address.UF = "SC"
 	if err := st.PutEmitter(context.Background(), a, d, 1, 1, now); !errors.Is(err, emit.ErrInvalid) {
 		t.Errorf("err = %v, want ErrInvalid", err)
+	}
+}
+
+// What dfe.Build would refuse for every note never reaches the emitter: a
+// série of 890 to 999 or an emitter the rules refuse.
+func TestPutEmitterRefusesWhatBuildRefuses(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := emit.NewStore(db)
+	a := newAccount(t, db)
+	ctx := context.Background()
+
+	crt3 := emitter()
+	crt3.CRT = 3
+	for _, c := range []struct {
+		name  string
+		d     dfe.Emitter
+		serie int
+		want  string
+	}{
+		{"Serie890", emitter(), 890, "890 a 999 é reservada"},
+		{"Serie999", emitter(), 999, "890 a 999 é reservada"},
+		{"CRT3", crt3, 1, "regime normal (CRT 3) ainda não suportado"},
+	} {
+		err := st.PutEmitter(ctx, a, c.d, c.serie, 1, now)
+		if !errors.Is(err, emit.ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want ErrInvalid with %q", c.name, err, c.want)
+		}
+		err = st.PutEmitterAndScan(ctx, a, c.d, c.serie, 1, false, now)
+		if !errors.Is(err, emit.ErrInvalid) {
+			t.Errorf("%s: and scan: err = %v, want ErrInvalid", c.name, err)
+		}
+	}
+	if _, err := st.Emitter(ctx, a.ID); !errors.Is(err, emit.ErrNoEmitter) {
+		t.Errorf("emitter after the refusals: err = %v, want ErrNoEmitter", err)
+	}
+
+	for _, serie := range []int{0, 889} {
+		if err := st.PutEmitter(ctx, a, emitter(), serie, 1, now); err != nil {
+			t.Errorf("série %d: %v", serie, err)
+		}
 	}
 }
 

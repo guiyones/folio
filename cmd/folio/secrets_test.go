@@ -29,6 +29,12 @@ func TestRespTecFromEnv(t *testing.T) {
 	if err != nil || r.CNPJ != "11222333000181" || r.Contact != "Maria" || r.Email != "m@example.com" || r.Phone != "4130000000" {
 		t.Fatalf("r=%+v err=%v", r, err)
 	}
+
+	// serve does not start with a contact every note would be refused for.
+	t.Setenv("FOLIO_RESPTEC_CNPJ", "11222333000100")
+	if _, err := respTecFromEnv(); err == nil || !strings.Contains(err.Error(), "responsável técnico: CNPJ inválido") {
+		t.Errorf("invalid CNPJ: err = %v", err)
+	}
 }
 
 func TestLoadCert(t *testing.T) {

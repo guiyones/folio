@@ -40,7 +40,9 @@ func NewStore(db *sqlx.DB) *Store {
 
 // PutEmitter stores d as the emitter of a, replacing the previous one and
 // clearing any block. The CNPJ is always the account's, and the UF of the
-// address must be the account's.
+// address must be the account's. A série of 890 to 999, or data dfe refuses
+// for every note (dfe.ValidateEmitter), returns ErrInvalid with the reason:
+// every note of the account would fail to build.
 //
 // The série and the next number of an existing emitter only change when the
 // numbering is at rest: with a note in enviando or verificando it returns a
@@ -62,6 +64,12 @@ func (s *Store) PutEmitterAndScan(ctx context.Context, a account.Account, d dfe.
 func (s *Store) putEmitter(ctx context.Context, a account.Account, d dfe.Emitter, serie int, next int64, scan *bool, now time.Time) error {
 	if code, ok := dfe.UFCode(d.Address.UF); !ok || code != a.UF {
 		return fmt.Errorf("put emitter: %w: a UF %q não é a da conta (%d)", ErrInvalid, d.Address.UF, a.UF)
+	}
+	if err := dfe.CheckSerie(serie); err != nil {
+		return fmt.Errorf("put emitter: %w: %w", ErrInvalid, err)
+	}
+	if p := dfe.ValidateEmitter(d); p != nil {
+		return fmt.Errorf("put emitter: %w: %w", ErrInvalid, p)
 	}
 	d.CNPJ = a.CNPJ
 

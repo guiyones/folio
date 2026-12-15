@@ -115,8 +115,10 @@ func TestAdminEmitente(t *testing.T) {
 	// Série and number outside what the NF-e allows are refused before the
 	// database, with what is allowed.
 	for _, c := range []struct{ serie, proximo, want string }{
-		{"1000", "57", "--serie vai de 0 a 999"},
-		{"-1", "57", "--serie vai de 0 a 999"},
+		{"1000", "57", "--serie: série 1000 inválida: use de 0 a 889 (890 a 999 é reservada)"},
+		{"-1", "57", "--serie: série -1 inválida: use de 0 a 889 (890 a 999 é reservada)"},
+		{"890", "57", "--serie: série 890 inválida: use de 0 a 889 (890 a 999 é reservada)"},
+		{"999", "57", "--serie: série 999 inválida: use de 0 a 889 (890 a 999 é reservada)"},
 		{"1", "1000000000", "--proximo vai de 1 a 999999999"},
 	} {
 		err := admin(context.Background(), []string{"emitente", "--account", acc, "--emitente", path, "--serie", c.serie, "--proximo", c.proximo}, &out)
@@ -124,7 +126,7 @@ func TestAdminEmitente(t *testing.T) {
 			t.Errorf("emitente --serie %s --proximo %s: err = %v, want %q", c.serie, c.proximo, err, c.want)
 		}
 	}
-	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "999", "--proximo", "999999999")
+	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "889", "--proximo", "999999999")
 	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "0", "--proximo", "1")
 }
 

@@ -168,9 +168,17 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 	signed := n.SignedXML
 	fresh := len(signed) == 0
 	if fresh {
-		if signed, err = w.sign(c, a, cert); err != nil {
+		var refused error
+		signed, refused, err = w.sign(c, a, cert)
+		switch {
+		case err != nil:
 			log.Error("building the note", "err", err)
 			return Result{Status: n.Status, Message: msgBuild}, nil
+		case refused != nil:
+			// Never signed, so never at SEFAZ: the number is not used,
+			// and the next note takes it. Building again fails the same way.
+			log.Error("nota recusada na montagem", "err", refused)
+			return Result{Status: StatusRejected, Message: msgBuild + ": " + refused.Error()}, nil
 		}
 	}
 
@@ -280,12 +288,13 @@ func (w *Worker) certificate(ctx context.Context, a account.Account, now time.Ti
 	return cert, "", nil
 }
 
-// sign builds the note with what the claim reserved and signs it. A key
-// other than the reserved one is a bug, and the note is not sent.
-func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) ([]byte, error) {
+// sign builds the note with what the claim reserved and signs it. refused
+// is why dfe.Build refused the note, which building again does not change.
+// A key other than the reserved one is a bug, and the note is not sent.
+func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) (signed []byte, refused, err error) {
 	n := c.NFe
 	if n.Serie == nil || n.Numero == nil || n.CNF == nil || n.IssuedAt == nil || n.Key == "" {
-		return nil, fmt.Errorf("a nota não tem a reserva completa: série %v, número %v, cNF %v, emissão %v, chave %q",
+		return nil, nil, fmt.Errorf("a nota não tem a reserva completa: série %v, número %v, cNF %v, emissão %v, chave %q",
 			n.Serie, n.Numero, n.CNF, n.IssuedAt, n.Key)
 	}
 
@@ -300,17 +309,17 @@ func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) ([]by
 		RespTec: w.RespTec,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("build: %w", err)
+		return nil, err, nil
 	}
 	if built.Key != n.Key {
-		return nil, fmt.Errorf("a nota montada tem a chave %s, e a reservada é %s", built.Key, n.Key)
+		return nil, nil, fmt.Errorf("a nota montada tem a chave %s, e a reservada é %s", built.Key, n.Key)
 	}
 
-	signed, err := dfe.SignNFe(built, cert)
+	signed, err = dfe.SignNFe(built, cert)
 	if err != nil {
-		return nil, fmt.Errorf("sign: %w", err)
+		return nil, nil, fmt.Errorf("sign: %w", err)
 	}
-	return signed, nil
+	return signed, nil, nil
 }
 
 // send calls NFeAutorizacao4. A failure to talk to SEFAZ, or an answer that
