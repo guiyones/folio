@@ -143,3 +143,32 @@ func TestAccessKeyMonthInBrazil(t *testing.T) {
 		t.Errorf("AAMM = %s, want 2611", got)
 	}
 }
+
+func TestKeyParts(t *testing.T) {
+	key, err := dfe.AccessKey(dfe.KeyParts{UF: 41, At: time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC),
+		CNPJ: "11222333000181", Serie: 7, Numero: 123456789, CNF: 12345670})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dfe.ValidKey(key) {
+		t.Errorf("ValidKey(%s) = false", key)
+	}
+	if got := dfe.KeyCNPJ(key); got != "11222333000181" {
+		t.Errorf("KeyCNPJ = %q, want 11222333000181", got)
+	}
+	if serie, numero := dfe.KeySerieNumero(key); serie != 7 || numero != 123456789 {
+		t.Errorf("KeySerieNumero = %d, %d; want 7, 123456789", serie, numero)
+	}
+
+	for _, bad := range []string{"", key[:43], key + "1", "A" + key[1:]} {
+		if dfe.ValidKey(bad) {
+			t.Errorf("ValidKey(%q) = true", bad)
+		}
+	}
+	if got := dfe.KeyCNPJ(key[:43]); got != "" {
+		t.Errorf("KeyCNPJ of a short key = %q, want empty", got)
+	}
+	if serie, numero := dfe.KeySerieNumero(key[:43]); serie != 0 || numero != 0 {
+		t.Errorf("KeySerieNumero of a short key = %d, %d; want 0, 0", serie, numero)
+	}
+}

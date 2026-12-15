@@ -196,7 +196,7 @@ func resend(ctx context.Context, pfxPath, signedName string, out io.Writer) erro
 	if err := checkExpiry(cert); err != nil {
 		return err
 	}
-	if cnpj := key[6:20]; cnpj != cert.CNPJ {
+	if cnpj := dfe.KeyCNPJ(key); cnpj != cert.CNPJ {
 		return fmt.Errorf("a nota é de %s, mas o certificado é de %s", cnpj, cert.CNPJ)
 	}
 
@@ -296,8 +296,8 @@ func report(r dfe.AuthResult, key, pfxPath, signedName string, lookup bool, out 
 	case dfe.OutcomeDenied:
 		// A denied note spends its number, and its -proc.xml is kept like an
 		// authorized one's.
-		serie, numero := keyNumber(key)
-		fmt.Fprintf(out, "denegada (%s): %s\no número %s da série %s foi gasto e não pode ser usado de novo\n", r.CStat, r.Motivo, numero, serie)
+		serie, numero := dfe.KeySerieNumero(key)
+		fmt.Fprintf(out, "denegada (%s): %s\no número %d da série %d foi gasto e não pode ser usado de novo\n", r.CStat, r.Motivo, numero, serie)
 		if err := writeProc(r, key, pfxPath, signedName, "denegada", out); err != nil {
 			return err
 		}
@@ -342,8 +342,8 @@ func writeProc(r dfe.AuthResult, key, pfxPath, signedName, state string, out io.
 // and number in the folder of signedName should be looked up, since one of
 // them may be authorized.
 func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
-	serie, numero := keyNumber(key)
-	fmt.Fprintf(out, "número %s da série %s já usado com outra chave (539).\n", numero, serie)
+	serie, numero := dfe.KeySerieNumero(key)
+	fmt.Fprintf(out, "número %d da série %d já usado com outra chave (539).\n", numero, serie)
 
 	dir := filepath.Dir(signedName)
 	files, err := filepath.Glob(filepath.Join(dir, "*-assinada.xml"))
@@ -357,8 +357,11 @@ func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
 			return fmt.Errorf("lendo %s: %w", filepath.Base(f), err)
 		}
 		other, err := dfe.NoteKey(data)
-		if err != nil || other == key || other[22:34] != key[22:34] {
+		if err != nil || other == key {
 			continue // a file that is not a signed note is not the earlier note
+		}
+		if s, n := dfe.KeySerieNumero(other); s != serie || n != numero {
+			continue
 		}
 		found++
 		fmt.Fprintf(out, "antes de trocar de número, consulte:\n  %s\n", consultarCmd(pfxPath, f))
@@ -367,16 +370,6 @@ func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
 		fmt.Fprintf(out, "não achei nota anterior com este número em %s; antes de trocar de número, confira se esta venda já não foi emitida por outro sistema\n", dir)
 	}
 	return errors.New("número já usado")
-}
-
-// keyNumber returns the series and the number in the access key, without
-// the leading zeros.
-func keyNumber(key string) (serie, numero string) {
-	serie, numero = strings.TrimLeft(key[22:25], "0"), strings.TrimLeft(key[25:34], "0")
-	if serie == "" {
-		serie = "0" // series 0 is valid; the number starts at 1
-	}
-	return serie, numero
 }
 
 // consultar asks SEFAZ about a signed note kept by montar or emitir and, if

@@ -104,8 +104,8 @@ func SignNFe(b Built, cert *Certificate) ([]byte, error) {
 		return nil, fmt.Errorf("assinando a NF-e %s: certificado ausente", b.Key)
 	case len(b.Key) != 44:
 		return nil, fmt.Errorf("assinando a NF-e %s: chave com %d dígitos (esperado 44)", b.Key, len(b.Key))
-	case cert.CNPJ != b.Key[6:20]:
-		return nil, fmt.Errorf("assinando a NF-e %s: o certificado é de %s, mas a nota é do CNPJ %s", b.Key, cert.CNPJ, b.Key[6:20])
+	case cert.CNPJ != KeyCNPJ(b.Key):
+		return nil, fmt.Errorf("assinando a NF-e %s: o certificado é de %s, mas a nota é do CNPJ %s", b.Key, cert.CNPJ, KeyCNPJ(b.Key))
 	}
 
 	signed, err := SignEnveloped(b.XML, "NFe"+b.Key, cert)

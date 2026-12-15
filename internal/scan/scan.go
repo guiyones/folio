@@ -292,10 +292,9 @@ func (s *Scanner) apply(ctx context.Context, tx account.LockedTx, docID uuid.UUI
 	}
 }
 
-// issuedBy tells whether the access key is of a note issued by cnpj: the
-// issuer's CNPJ takes digits 7 to 20 of the key.
+// issuedBy tells whether the access key is of a note issued by cnpj.
 func issuedBy(key, cnpj string) bool {
-	return len(key) == 44 && key[6:20] == cnpj
+	return dfe.ValidKey(key) && dfe.KeyCNPJ(key) == cnpj
 }
 
 // ciencia sends the due Ciência of the account, one note at a time, each

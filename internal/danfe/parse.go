@@ -173,7 +173,7 @@ func parse(proc []byte) (note, error) {
 	}
 
 	key := strings.TrimPrefix(p.NFe.Inf.ID, "NFe")
-	if len(key) != 44 || strings.Trim(key, "0123456789") != "" {
+	if !dfe.ValidKey(key) {
 		return note{}, fmt.Errorf("lendo o nfeProc: chave de acesso %q inválida", key)
 	}
 

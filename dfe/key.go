@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"time"
 )
 
@@ -38,6 +39,41 @@ func AccessKey(p KeyParts) (string, error) {
 	base := fmt.Sprintf("%02d%s%s55%03d%09d1%08d",
 		p.UF, p.At.In(brazil).Format("0601"), p.CNPJ, p.Serie, p.Numero, p.CNF)
 	return base + string(rune('0'+checkDigit(base))), nil
+}
+
+// The layout of the 44-digit access key, as AccessKey writes it. Code
+// outside dfe reads the key only through ValidKey, KeyCNPJ and
+// KeySerieNumero, so the alphanumeric CNPJ (pendência 52) changes it here.
+const (
+	keyCNPJStart, keyCNPJEnd     = 6, 20
+	keySerieStart, keySerieEnd   = 22, 25
+	keyNumeroStart, keyNumeroEnd = 25, 34
+)
+
+// ValidKey reports whether key has the shape of an NF-e access key: 44
+// digits. The check digit is not verified.
+func ValidKey(key string) bool {
+	return keyRE.MatchString(key)
+}
+
+// KeyCNPJ returns the issuer's CNPJ in the access key, digits 7 to 20, or
+// "" when key does not have 44 characters.
+func KeyCNPJ(key string) string {
+	if len(key) != 44 {
+		return ""
+	}
+	return key[keyCNPJStart:keyCNPJEnd]
+}
+
+// KeySerieNumero returns the series and the number (nNF) in the access key,
+// or zeros when key is not valid.
+func KeySerieNumero(key string) (serie, numero int) {
+	if !ValidKey(key) {
+		return 0, 0
+	}
+	serie, _ = strconv.Atoi(key[keySerieStart:keySerieEnd])    // digits: cannot fail
+	numero, _ = strconv.Atoi(key[keyNumeroStart:keyNumeroEnd]) // digits: cannot fail
+	return serie, numero
 }
 
 // KeyUF returns the IBGE code of the state (cUF) in the first two digits of
