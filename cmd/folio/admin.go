@@ -206,7 +206,7 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		case err != nil:
 			return err
 		}
-		fmt.Fprintln(out, "a nota, ou o cancelamento dela, volta para a fila; a próxima tentativa sai em até 5 segundos")
+		fmt.Fprintf(out, "a nota, ou o cancelamento dela, volta para a fila; a próxima tentativa sai em até %d segundos\n", int(emit.Tick/time.Second))
 
 	default:
 		fmt.Fprint(out, adminUsage)

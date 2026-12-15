@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"strings"
@@ -299,8 +300,10 @@ func TestAdminNfeRetry(t *testing.T) {
 		t.Fatalf("stuck note claimed: ok %v, %v", ok, err)
 	}
 
-	if out := run(t, "nfe-retry", "--nfe", c.NFe.ID.String()); !strings.Contains(out, "volta para a fila") {
-		t.Errorf("nfe-retry = %q", out)
+	// The wait it promises is the worker's tick.
+	want := fmt.Sprintf("volta para a fila; a próxima tentativa sai em até %d segundos", int(emit.Tick/time.Second))
+	if out := run(t, "nfe-retry", "--nfe", c.NFe.ID.String()); !strings.Contains(out, want) {
+		t.Errorf("nfe-retry = %q, want %q", out, want)
 	}
 
 	got, err := st.ForClient(ctx, clientID, c.NFe.ID)
