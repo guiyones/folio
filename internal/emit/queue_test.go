@@ -8,6 +8,7 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 )
@@ -134,7 +135,7 @@ func TestQueueNoValidCertificate(t *testing.T) {
 		t.Fatalf("queue: %v", err)
 	}
 
-	putCert(t, f.db, f.acc, now)
+	accounttest.PutCert(t, f.db, f.acc.ID, now)
 	if _, err := f.st.Queue(ctx, f.acc.ID, "pedido-2", "", n, now); !errors.Is(err, emit.ErrNoCertificate) {
 		t.Errorf("expired: err = %v, want ErrNoCertificate", err)
 	}

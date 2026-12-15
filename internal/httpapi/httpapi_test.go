@@ -18,6 +18,7 @@ import (
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/apiclient"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/httpapi"
@@ -680,9 +681,7 @@ func TestScanDisabled409(t *testing.T) {
 	a := setup(t)
 	tn := a.tenant("cadim", cnpj)
 	a.upload(tn.account, t0.AddDate(1, 0, 0))
-	if _, err := a.db.Exec(`UPDATE accounts SET scan_enabled = false WHERE id = $1`, tn.account.ID.String()); err != nil {
-		t.Fatalf("Seeding error: %s", err)
-	}
+	accounttest.SetScanEnabled(t, a.db, tn.account.ID, false)
 
 	r := a.post("/v1/accounts/"+tn.account.ID.String()+"/scan", tn.key)
 	if r.status != http.StatusConflict || r.errorMessage(t) != "a consulta da conta está desligada" {
@@ -701,9 +700,7 @@ func TestManualCienciaScanDisabled409(t *testing.T) {
 	}
 	tn.account.AutoCiencia = false
 	n := a.addNote(tn.account, key[:43]+"6", 1, false)
-	if _, err := a.db.Exec(`UPDATE accounts SET scan_enabled = false WHERE id = $1`, tn.account.ID.String()); err != nil {
-		t.Fatalf("Seeding error: %s", err)
-	}
+	accounttest.SetScanEnabled(t, a.db, tn.account.ID, false)
 
 	r := a.post("/v1/notes/"+n.ID.String()+"/ciencia", tn.key)
 	if r.status != http.StatusConflict || r.errorMessage(t) != "a consulta da conta está desligada" {

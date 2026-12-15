@@ -11,6 +11,7 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 	"github.com/jmoiron/sqlx"
@@ -38,22 +39,8 @@ func newClientAccount(t *testing.T, db *sqlx.DB, cnpj string) (account.Account, 
 	if err != nil {
 		t.Fatalf("creating account: %v", err)
 	}
-	putCert(t, db, a, now.AddDate(1, 0, 0))
+	accounttest.PutCert(t, db, a.ID, now.AddDate(1, 0, 0))
 	return a, client
-}
-
-// putCert stores a certificate row for a that expires at notAfter. Queue and
-// Claim only look at whether it is there and in date; setupWorker uploads a
-// real one.
-func putCert(t *testing.T, conn *sqlx.DB, a account.Account, notAfter time.Time) {
-	t.Helper()
-	err := account.NewStore(conn).PutCertificate(context.Background(), a.ID, account.StoredCert{
-		Holder: "Franquia Ltda", CNPJ: a.CNPJ, NotAfter: notAfter, UploadedAt: now,
-		KeyID: "k1", PFX: []byte{1}, Password: []byte{1},
-	})
-	if err != nil {
-		t.Fatalf("Seeding error: %s", err)
-	}
 }
 
 func emitter() dfe.Emitter {

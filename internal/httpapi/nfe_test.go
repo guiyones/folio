@@ -18,6 +18,7 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/httpapi"
 	"github.com/guiyones/folio/internal/httpapi/gen"
@@ -49,7 +50,7 @@ type nfeList struct {
 // together.
 func (a *api) withEmitter(acc account.Account) {
 	a.t.Helper()
-	a.withCert(acc, t0.AddDate(1, 0, 0))
+	accounttest.PutCert(a.t, a.db, acc.ID, t0.AddDate(1, 0, 0))
 	raw, err := os.ReadFile("../../docs/exemplos/emitente.json")
 	if err != nil {
 		a.t.Fatalf("Seeding error: %s", err)
@@ -59,19 +60,6 @@ func (a *api) withEmitter(acc account.Account) {
 		a.t.Fatalf("Seeding error: %s", err)
 	}
 	if err := a.emit.PutEmitter(context.Background(), acc, d, 1, 1, t0); err != nil {
-		a.t.Fatalf("Seeding error: %s", err)
-	}
-}
-
-// withCert stores a certificate row for acc that expires at notAfter. The
-// API only looks at whether it is there and in date.
-func (a *api) withCert(acc account.Account, notAfter time.Time) {
-	a.t.Helper()
-	err := a.accounts.PutCertificate(context.Background(), acc.ID, account.StoredCert{
-		Holder: "Franquia Ltda", CNPJ: acc.CNPJ, NotAfter: notAfter, UploadedAt: t0,
-		KeyID: "k1", PFX: []byte{1}, Password: []byte{1},
-	})
-	if err != nil {
 		a.t.Fatalf("Seeding error: %s", err)
 	}
 }
@@ -294,7 +282,7 @@ func TestCreateNFeNoValidCertificate409(t *testing.T) {
 	a.withEmitter(tn.account)
 	const want = "a conta não tem certificado válido (ausente ou vencido); a emissão volta quando um novo certificado for enviado"
 
-	a.withCert(tn.account, a.now)
+	accounttest.PutCert(t, a.db, tn.account.ID, a.now)
 	r := a.postNFe(tn.account, tn.key, "pedido-1", nota(t, "", nil))
 	if r.status != http.StatusConflict || r.errorMessage(t) != want {
 		t.Errorf("expired: status = %d %s", r.status, r.body)

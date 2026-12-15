@@ -11,7 +11,9 @@ import (
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/platform/crypt"
+	sqldb "github.com/guiyones/folio/internal/platform/db"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 	"github.com/jmoiron/sqlx"
 )
@@ -345,9 +347,7 @@ func TestClaimSkipsScanDisabled(t *testing.T) {
 		t.Fatalf("certificate: %v", err)
 	}
 
-	if err := setScanEnabled(ctx, db, a.ID, false); err != nil {
-		t.Fatalf("disabling scan: %v", err)
-	}
+	accounttest.SetScanEnabled(t, db, a.ID, false)
 	if _, found, err := st.Claim(ctx, now, now.Add(time.Hour)); err != nil || found {
 		t.Errorf("claim = found %v, err %v; want none", found, err)
 	}
@@ -362,13 +362,12 @@ func TestClaimSkipsScanDisabled(t *testing.T) {
 		t.Errorf("can scan: err = %v, want ErrScanDisabled", err)
 	}
 
-	if err := setScanEnabled(ctx, db, a.ID, true); err != nil {
-		t.Fatalf("enabling scan: %v", err)
-	}
+	accounttest.SetScanEnabled(t, db, a.ID, true)
 	if _, found, err := st.Claim(ctx, now, now.Add(time.Hour)); err != nil || !found {
 		t.Errorf("claim = found %v, err %v; want the account", found, err)
 	}
-	if err := setScanEnabled(ctx, db, uuid.NewV7(), true); !errors.Is(err, account.ErrNotFound) {
+	err = sqldb.WithTx(ctx, db, func(tx *sqlx.Tx) error { return account.SetScanEnabledTx(ctx, tx, uuid.NewV7(), true) })
+	if !errors.Is(err, account.ErrNotFound) {
 		t.Errorf("unknown account: err = %v, want ErrNotFound", err)
 	}
 }
@@ -392,17 +391,4 @@ func TestCreateNoScan(t *testing.T) {
 	if a.ScanEnabled || stored.ScanEnabled {
 		t.Errorf("ScanEnabled = %v returned, %v stored; want false", a.ScanEnabled, stored.ScanEnabled)
 	}
-}
-
-// setScanEnabled runs account.SetScanEnabledTx in a transaction of its own.
-func setScanEnabled(ctx context.Context, conn *sqlx.DB, id uuid.UUID, on bool) error {
-	tx, err := conn.BeginTxx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := account.SetScanEnabledTx(ctx, tx, id, on); err != nil {
-		tx.Rollback() // the update error is the one worth reporting
-		return err
-	}
-	return tx.Commit()
 }

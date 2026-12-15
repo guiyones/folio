@@ -10,6 +10,7 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 	"github.com/jmoiron/sqlx"
@@ -345,9 +346,7 @@ func TestClaimIgnoresPaused(t *testing.T) {
 	if err := accounts.SetPaused(ctx, f.acc.ID, true); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
-	if _, err := f.db.ExecContext(ctx, `UPDATE accounts SET scan_enabled = false WHERE id = $1`, f.acc.ID.String()); err != nil {
-		t.Fatalf("Seeding error: %s", err)
-	}
+	accounttest.SetScanEnabled(t, f.db, f.acc.ID, false)
 	n := f.create(t, "pedido-1", now)
 
 	if c := f.claim(t, now); c.NFe.ID != n.ID {
