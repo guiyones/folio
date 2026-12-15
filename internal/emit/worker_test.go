@@ -943,6 +943,83 @@ func TestWorkerSkipsAccountWithoutValidCert(t *testing.T) {
 	wantAuthorized(t, w, n.ID)
 }
 
+// TestWorkerMarksNotesWaitingForCert: the due notes of an account without
+// a certificate in date get the reason as their message, once, with a new
+// seq and their attempts and next try untouched, and the worker logs it
+// once per account.
+func TestWorkerMarksNotesWaitingForCert(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t,
+		step{method: "Autorizar", err: errors.New("timeout")},
+		step{method: "ConsultaProtocolo", res: authorized()},
+		step{method: "Autorizar", res: authorized()},
+	)
+	ctx := context.Background()
+	var logs bytes.Buffer
+	w.worker.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	flying := w.queue(t, "pedido-1")
+	w.run(t)
+	queued := w.queue(t, "pedido-2")
+	before := map[uuid.UUID]emit.NFe{flying.ID: w.get(t, flying.ID), queued.ID: w.get(t, queued.ID)}
+	if before[flying.ID].Status != emit.StatusChecking {
+		t.Fatalf("Seeding error: note = %s, want verificando", before[flying.ID].Status)
+	}
+
+	start := w.now
+	w.now = w.now.AddDate(1, 0, 1) // the certificate of setupWorker lasts a year
+	wantMarked := func(t *testing.T, message, log string) {
+		t.Helper()
+		logs.Reset()
+		if w.run(t) {
+			t.Error("ran without a certificate in date")
+		}
+		for id, b := range before {
+			got := w.get(t, id)
+			if got.LastMessage != message || got.Status != b.Status || got.Attempts != b.Attempts ||
+				!got.NextTryAt.Equal(b.NextTryAt) || got.Seq <= b.Seq {
+				t.Errorf("note = %s %q attempts %d next %v seq %d; want %s %q attempts %d next %v and seq above %d",
+					got.Status, got.LastMessage, got.Attempts, got.NextTryAt, got.Seq,
+					b.Status, message, b.Attempts, b.NextTryAt, b.Seq)
+			}
+			before[id] = got
+		}
+		want := fmt.Sprintf(`level=ERROR msg=%q account=%s`, log, w.acc.ID)
+		if c := bytes.Count(logs.Bytes(), []byte(want)); c != 1 {
+			t.Errorf("log has %d of %s, want 1:\n%s", c, want, &logs)
+		}
+
+		// Once marked, the notes are left alone.
+		logs.Reset()
+		w.run(t)
+		for id, b := range before {
+			if got := w.get(t, id); got.Seq != b.Seq {
+				t.Errorf("seq = %d after the second run, want %d", got.Seq, b.Seq)
+			}
+		}
+		if logs.Len() != 0 {
+			t.Errorf("second run logged:\n%s", &logs)
+		}
+	}
+
+	wantMarked(t, "certificado vencido", "certificate expired")
+
+	w.now = start.Add(time.Hour)
+	if err := w.worker.Accounts.DeleteCertificate(ctx, w.acc.ID); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	wantMarked(t, "certificado indisponível", "account without certificate")
+
+	pfx, pass := dfetest.NewCert(t, w.acc.CNPJ, w.now.AddDate(1, 0, 0))
+	if _, err := account.UploadCertificate(ctx, w.worker.Accounts, w.worker.Box, w.acc, pfx, pass, w.now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	w.run(t)
+	wantAuthorized(t, w, flying.ID)
+	w.run(t)
+	wantAuthorized(t, w, queued.ID)
+}
+
 // TestWorkerInFlightWaitsForCert: a note already sent waits, without using
 // its attempts, while the account has no certificate in date.
 func TestWorkerInFlightWaitsForCert(t *testing.T) {

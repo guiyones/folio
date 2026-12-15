@@ -132,3 +132,10 @@ type Result struct {
 	BlockReason string
 	ClaimSeq    int64
 }
+
+// CertWait is an account whose due notes wait for a certificate in date:
+// one out of date when Expired, none otherwise.
+type CertWait struct {
+	AccountID uuid.UUID
+	Expired   bool
+}

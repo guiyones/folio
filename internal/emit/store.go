@@ -176,7 +176,8 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 // A blocked account sends no note, in the queue or in flight, since its
 // numbering is in doubt; its cancellations go on, as they use no number.
 // An account without a certificate in date sends no note either, in the
-// queue or in flight, and their attempts wait for a new certificate; its
+// queue or in flight, and their attempts wait for a new certificate (the
+// reason is stored by MarkWaitingForCert); its
 // cancellations go on, and record the certificate problem, as before.
 //
 // The attempts and claim_seq of what was taken go up, next_try_at moves to
@@ -404,6 +405,60 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	}
 	return c, found, nil
 }
+
+// MarkWaitingForCert stores, as the message of the due notes (in the queue
+// or in flight, not stuck) of the accounts without a certificate in date,
+// why they wait: msgCertExpired when the account has one out of date, and
+// msgCertUnavailable when it has none. Claim does not take them, so without
+// this they would keep the message of their last try. Only the notes whose
+// message changes get it, with a new seq; their attempts and next try stay
+// as they are. It returns the accounts whose notes changed, once each. An
+// account another transaction holds is left for the next call.
+func (s *Store) MarkWaitingForCert(ctx context.Context, now time.Time) ([]CertWait, error) {
+	const q = `
+	WITH x AS (
+		SELECT e.account_id, k.expired, CASE WHEN k.expired THEN $2 ELSE $3 END AS message
+		FROM emitters e
+		CROSS JOIN LATERAL (
+			SELECT EXISTS (SELECT 1 FROM certificates c WHERE c.account_id = e.account_id) AS expired
+		) k
+		WHERE NOT EXISTS (SELECT 1 FROM certificates c WHERE c.account_id = e.account_id AND c.not_after > $1)
+			AND EXISTS (
+				SELECT 1 FROM emit_nfes n
+				WHERE n.account_id = e.account_id AND ` + dueNote + `
+					AND n.last_message <> CASE WHEN k.expired THEN $2 ELSE $3 END)
+		FOR UPDATE OF e SKIP LOCKED
+	), u AS (
+		UPDATE emit_nfes n SET
+			last_message = x.message, seq = nextval('emit_seq'), updated_at = $1
+		FROM x
+		WHERE n.account_id = x.account_id AND ` + dueNote + ` AND n.last_message <> x.message
+		RETURNING n.account_id, x.expired
+	)
+	SELECT DISTINCT account_id, expired FROM u ORDER BY account_id`
+
+	var rows []struct {
+		AccountID string `db:"account_id"`
+		Expired   bool   `db:"expired"`
+	}
+	if err := s.db.SelectContext(ctx, &rows, q, now, msgCertExpired, msgCertUnavailable); err != nil {
+		return nil, fmt.Errorf("mark waiting for cert: %w", db.Map(err))
+	}
+
+	waits := make([]CertWait, 0, len(rows))
+	for _, row := range rows {
+		id, err := uuid.Parse(row.AccountID)
+		if err != nil {
+			return nil, fmt.Errorf("mark waiting for cert: parsing account id %q: %w", row.AccountID, err)
+		}
+		waits = append(waits, CertWait{AccountID: id, Expired: row.Expired})
+	}
+	return waits, nil
+}
+
+// dueNote is a note n that the worker would take at $1 (now), if nothing
+// of its account were in the way.
+const dueNote = `n.status IN ('na_fila', 'enviando', 'verificando') AND n.next_try_at <= $1 AND NOT n.stuck`
 
 // Record stores what the worker learned about the note id, with the
 // account's emitters row locked, and gives the note a new seq. It returns

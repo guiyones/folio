@@ -83,7 +83,9 @@ func (w *Worker) Loop(ctx context.Context, tick time.Duration) {
 	loop.Run(ctx, tick, w.RunOnce, func(err error) { w.Log.Error("emit", "err", err) })
 }
 
-// RunOnce claims one note and takes it one step further: it builds and
+// RunOnce first stores why the due notes of the accounts without a
+// certificate in date wait (Store.MarkWaitingForCert), logging each account
+// once. Then it claims one note and takes it one step further: it builds and
 // signs it, sends it, or asks SEFAZ about it. A note that may already be at
 // SEFAZ is asked by key, never sent again blindly. When the claim is an
 // event, it sends the cancellation (see runEvent). ran is false when nothing
@@ -92,6 +94,18 @@ func (w *Worker) Loop(ctx context.Context, tick time.Duration) {
 // itself, like the database.
 func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	now := w.Now()
+
+	waits, err := w.Store.MarkWaitingForCert(ctx, now)
+	if err != nil {
+		return false, fmt.Errorf("run once: %w", err)
+	}
+	for _, cw := range waits {
+		if cw.Expired {
+			w.Log.Error("certificate expired", "account", cw.AccountID)
+		} else {
+			w.Log.Error("account without certificate", "account", cw.AccountID)
+		}
+	}
 
 	c, found, err := w.Store.Claim(ctx, now, Lease)
 	if err != nil || !found {
