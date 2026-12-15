@@ -2,6 +2,7 @@ package dfe_test
 
 import (
 	"errors"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -112,13 +113,13 @@ func TestParseEventCiencia(t *testing.T) {
 }
 
 func TestParseCents(t *testing.T) {
-	ok := map[string]int64{"0.10": 10, "5": 500, "1.5": 150, "1234.50": 123450, "0": 0}
+	ok := map[string]int64{"0.10": 10, "5": 500, "1.5": 150, "1234.50": 123450, "0": 0, "92233720368547758.07": math.MaxInt64}
 	for s, want := range ok {
 		if got, err := dfe.ParseCents(s); err != nil || got != want {
 			t.Errorf("ParseCents(%q) = %d, %v; want %d", s, got, err, want)
 		}
 	}
-	for _, s := range []string{"abc", "1.234", "1,50", "", ".5", "5.", "-1", "1.-5"} {
+	for _, s := range []string{"abc", "1.234", "1,50", "", ".5", "5.", "-1", "1.-5", "+10.00", "1.+5", "92233720368547759", "92233720368547758.08"} {
 		if _, err := dfe.ParseCents(s); err == nil {
 			t.Errorf("ParseCents(%q) accepted", s)
 		}
