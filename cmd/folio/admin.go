@@ -206,7 +206,8 @@ func admin(ctx context.Context, args []string, out io.Writer) error {
 		case err != nil:
 			return err
 		}
-		fmt.Fprintf(out, "a nota, ou o cancelamento dela, volta para a fila; a próxima tentativa sai em até %d segundos\n", int(emit.Tick/time.Second))
+		fmt.Fprintf(out, "a nota, ou o cancelamento dela, volta para a fila e sai na próxima rodada do worker (a cada %d segundos), "+
+			"se nada da conta estiver na frente: cancelamento em andamento ou certificado vencido\n", int(emit.Tick/time.Second))
 
 	default:
 		fmt.Fprint(out, adminUsage)

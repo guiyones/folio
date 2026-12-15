@@ -300,9 +300,11 @@ func TestAdminNfeRetry(t *testing.T) {
 		t.Fatalf("stuck note claimed: ok %v, %v", ok, err)
 	}
 
-	// The wait it promises is the worker's tick.
-	want := fmt.Sprintf("volta para a fila; a próxima tentativa sai em até %d segundos", int(emit.Tick/time.Second))
-	if out := run(t, "nfe-retry", "--nfe", c.NFe.ID.String()); !strings.Contains(out, want) {
+	// It names the worker's tick, and what of the account may come first.
+	want := fmt.Sprintf("a nota, ou o cancelamento dela, volta para a fila e sai na próxima rodada do worker "+
+		"(a cada %d segundos), se nada da conta estiver na frente: cancelamento em andamento ou certificado vencido\n",
+		int(emit.Tick/time.Second))
+	if out := run(t, "nfe-retry", "--nfe", c.NFe.ID.String()); out != want {
 		t.Errorf("nfe-retry = %q, want %q", out, want)
 	}
 
