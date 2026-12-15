@@ -379,7 +379,7 @@ func TestNFeXMLBeforeAuthorized409(t *testing.T) {
 	}
 	res := emit.Result{Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e", Protocol: "141260000000001",
 		ProcXML: []byte("<nfeProc/>"), Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
+	if _, err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 
@@ -466,7 +466,7 @@ func (a *api) authorize(proc []byte) {
 	}
 	res := emit.Result{Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e", Protocol: "141260000000123",
 		ProcXML: proc, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
+	if _, err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
 		a.t.Fatalf("Seeding error: %s", err)
 	}
 }
@@ -893,7 +893,7 @@ func TestCancelledWithoutProc409(t *testing.T) {
 	}
 	res := emit.Result{Status: emit.StatusCancelled, CStat: "101", Message: "Cancelamento de NF-e homologado",
 		Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
+	if _, err := a.emit.Record(ctx, c.NFe.ID, res, a.now.Add(time.Minute)); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 

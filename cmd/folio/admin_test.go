@@ -228,7 +228,7 @@ func TestAdminNfeRetryEvent(t *testing.T) {
 	}
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
 		Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	if _, err := st.RequestCancel(ctx, c.NFe.ID, "Pedido emitido em duplicidade por engano", now); err != nil {
@@ -293,7 +293,7 @@ func TestAdminNfeRetry(t *testing.T) {
 		t.Fatalf("Seeding error: claim ok %v, %v", ok, err)
 	}
 	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, ClaimSeq: c.NFe.ClaimSeq}
-	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	if _, ok, err := st.Claim(ctx, now.Add(time.Minute), emit.Lease); err != nil || ok {
@@ -384,7 +384,7 @@ func TestAdminEmitenteNumbering(t *testing.T) {
 	}
 
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	const used = "o número 57 da série 1 já foi usado pelo folio; o próximo precisa ser 58 ou mais"

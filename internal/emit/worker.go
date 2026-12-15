@@ -136,7 +136,8 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	res.ClaimSeq = n.ClaimSeq
 	res.NextTryAt = w.Now().Add(wait(n.Attempts))
 	res.Stuck = stuck(n, res.Status)
-	switch err := w.record(ctx, n, res, log); {
+	blocked, err := w.record(ctx, n, res, log)
+	switch {
 	case errors.Is(err, ErrLost):
 		return true, nil
 	case err != nil:
@@ -145,26 +146,10 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	if res.Stuck && res.Numbering != Block {
 		log.Error("note stuck", "message", res.Message)
 	}
-	if reason := blocks(c, res); reason != "" {
-		log.Error("account emission blocked", "reason", reason, "serie", c.Emitter.Serie, "key", n.Key)
+	if blocked != "" {
+		log.Error("account emission blocked", "reason", blocked, "serie", c.Emitter.Serie, "key", n.Key)
 	}
 	return true, nil
-}
-
-// blocks returns why recording res, from the claim c, stopped the
-// account's emission, as Store.Record decides it: a Block, or the note
-// that used the last number of the emitter's série. It is empty when the
-// emission goes on.
-func blocks(c Claimed, res Result) string {
-	n := c.NFe
-	switch {
-	case res.Numbering == Block:
-		return res.BlockReason
-	case res.Numbering == AdvanceNumber && n.Serie != nil && n.Numero != nil &&
-		*n.Serie == c.Emitter.Serie && *n.Numero >= MaxNumber:
-		return msgExhausted
-	}
-	return ""
 }
 
 // step does the work of one claim and says what to record; RunOnce sets
@@ -237,7 +222,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 	if dfe.NotReceived(n.LastCStat) {
 		mark.CStat, mark.Message = "", ""
 	}
-	if err := w.record(ctx, n, mark, log); err != nil {
+	if _, err := w.record(ctx, n, mark, log); err != nil {
 		return Result{}, err
 	}
 	return w.send(ctx, sefaz, signed, n, log), nil
@@ -428,18 +413,19 @@ func final(r dfe.AuthResult) Result {
 	}
 }
 
-// record stores r. A lost lease is logged at warn and returned as ErrLost.
-// A ctx that is done does not stop it: at shutdown what SEFAZ answered, or
-// that the note may have been sent, is still stored.
-func (w *Worker) record(ctx context.Context, n NFe, r Result, log *slog.Logger) error {
+// record stores r and returns the block it recorded (see Store.Record). A
+// lost lease is logged at warn and returned as ErrLost. A ctx that is done
+// does not stop it: at shutdown what SEFAZ answered, or that the note may
+// have been sent, is still stored.
+func (w *Worker) record(ctx context.Context, n NFe, r Result, log *slog.Logger) (blocked string, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 
-	err := w.Store.Record(ctx, n.ID, r, w.Now())
+	blocked, err = w.Store.Record(ctx, n.ID, r, w.Now())
 	if errors.Is(err, ErrLost) {
 		log.Warn("note claimed again by another run; result dropped", "status", r.Status, "cstat", r.CStat)
 	}
-	return err
+	return blocked, err
 }
 
 // wait is the Backoff after the given attempt.

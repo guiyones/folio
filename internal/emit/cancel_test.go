@@ -22,7 +22,7 @@ func (f fixture) authorize(t *testing.T, at time.Time) emit.NFe {
 		Status: emit.StatusAuthorized, CStat: "100", Message: "Autorizado o uso da NF-e", Protocol: "141260000000001",
 		ProcXML: []byte("<nfeProc/>"), Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq,
 	}
-	if err := f.st.Record(context.Background(), c.NFe.ID, r, at); err != nil {
+	if _, err := f.st.Record(context.Background(), c.NFe.ID, r, at); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	return f.get(t, c.NFe.ID)
@@ -162,7 +162,7 @@ func TestClaimEventOneAtATime(t *testing.T) {
 	}
 
 	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no schema", ClaimSeq: flying.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, flying.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, flying.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 
@@ -227,7 +227,7 @@ func TestClaimEventPastStuckNote(t *testing.T) {
 	f.create(t, "pedido-2", now)
 	flying := f.claim(t, now)
 	stuck := emit.Result{Status: emit.StatusChecking, Message: "falha de comunicação com a SEFAZ", NextTryAt: now, Stuck: true, ClaimSeq: flying.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, flying.NFe.ID, stuck, now); err != nil {
+	if _, err := f.st.Record(ctx, flying.NFe.ID, stuck, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	f.create(t, "pedido-3", now)
@@ -269,7 +269,7 @@ func TestClaimRetriedNoteWaitsForEventInLease(t *testing.T) {
 	f.create(t, "pedido-2", now)
 	flying := f.claim(t, now)
 	stuck := emit.Result{Status: emit.StatusChecking, Message: "falha de comunicação com a SEFAZ", NextTryAt: now, Stuck: true, ClaimSeq: flying.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, flying.NFe.ID, stuck, now); err != nil {
+	if _, err := f.st.Record(ctx, flying.NFe.ID, stuck, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	if _, err := f.st.RequestCancel(ctx, a.ID, justification, now); err != nil {
@@ -335,7 +335,7 @@ func TestEventWaitingForNote(t *testing.T) {
 	}
 
 	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no schema", ClaimSeq: flying.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, flying.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, flying.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if evs := f.events(t, a); evs[0].Message != "" {

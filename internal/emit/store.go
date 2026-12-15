@@ -461,12 +461,14 @@ func (s *Store) MarkWaitingForCert(ctx context.Context, now time.Time) ([]CertWa
 const dueNote = `n.status IN ('na_fila', 'enviando', 'verificando') AND n.next_try_at <= $1 AND NOT n.stuck`
 
 // Record stores what the worker learned about the note id, with the
-// account's emitters row locked, and gives the note a new seq. It returns
-// ErrLost, and changes nothing, when the note's claim_seq is no longer
-// r.ClaimSeq: another claim took the note since.
-func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Time) error {
+// account's emitters row locked, and gives the note a new seq. blocked is
+// the reason of the block it recorded, when the account's emission was
+// going on and r stopped it: a Block, or the note that used the last number
+// of the série. It returns ErrLost, and changes nothing, when the note's
+// claim_seq is no longer r.ClaimSeq: another claim took the note since.
+func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Time) (blocked string, err error) {
 	if r.Numbering == Block && r.BlockReason == "" {
-		return fmt.Errorf("record: note[%s]: %w: bloqueio sem motivo", id, ErrInvalid)
+		return "", fmt.Errorf("record: note[%s]: %w: bloqueio sem motivo", id, ErrInvalid)
 	}
 	next := r.NextTryAt
 	if next.IsZero() {
@@ -493,15 +495,22 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 
 	// Only a note of the emitter's série moves its next number. The note
 	// that used the last number of the série blocks the account: there is
-	// no next number to reserve.
+	// no next number to reserve. Both return the block that is new: o is
+	// the row before the update, which the lock keeps as it is.
 	const qa = `
-	UPDATE emitters SET
-		next_number = LEAST(GREATEST(next_number, $2 + 1), $3),
-		blocked_reason = CASE WHEN $2 >= $3 THEN $4 ELSE blocked_reason END
-	WHERE account_id = $1 AND serie = $5`
-	const qb = `UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`
+	UPDATE emitters e SET
+		next_number = LEAST(GREATEST(e.next_number, $2 + 1), $3),
+		blocked_reason = CASE WHEN $2 >= $3 THEN $4 ELSE e.blocked_reason END
+	FROM emitters o
+	WHERE e.account_id = $1 AND e.serie = $5 AND o.account_id = e.account_id
+	RETURNING CASE WHEN o.blocked_reason = '' THEN e.blocked_reason ELSE '' END`
+	const qb = `
+	UPDATE emitters e SET blocked_reason = $2
+	FROM emitters o
+	WHERE e.account_id = $1 AND o.account_id = e.account_id
+	RETURNING CASE WHEN o.blocked_reason = '' THEN e.blocked_reason ELSE '' END`
 
-	err := db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
+	err = db.WithTx(ctx, s.db, func(tx *sqlx.Tx) error {
 		accountID, err := lockNote(ctx, tx, id)
 		if err != nil {
 			return err
@@ -515,7 +524,7 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			if err := db.MustAffect(res, ErrLost); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, qb, accountID, r.BlockReason); err != nil {
+			if err := tx.GetContext(ctx, &blocked, qb, accountID, r.BlockReason); err != nil {
 				return fmt.Errorf("blocking the account: %w", db.Map(err))
 			}
 			return nil
@@ -538,16 +547,18 @@ func (s *Store) Record(ctx context.Context, id uuid.UUID, r Result, now time.Tim
 			if !row.Serie.Valid || !row.Numero.Valid {
 				return fmt.Errorf("%w: a nota não tem número para avançar", ErrInvalid)
 			}
-			if _, err := tx.ExecContext(ctx, qa, accountID, row.Numero.Int64, MaxNumber, msgExhausted, row.Serie.Int32); err != nil {
+			// A note of another série updates nothing.
+			err := tx.GetContext(ctx, &blocked, qa, accountID, row.Numero.Int64, MaxNumber, msgExhausted, row.Serie.Int32)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("advancing the number: %w", db.Map(err))
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("record: note[%s]: %w", id, err)
+		return "", fmt.Errorf("record: note[%s]: %w", id, err)
 	}
-	return nil
+	return blocked, nil
 }
 
 // After returns up to limit notes of the account that changed after the

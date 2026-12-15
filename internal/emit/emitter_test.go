@@ -193,7 +193,7 @@ func TestPutEmitterNoteInFlight(t *testing.T) {
 			ctx := context.Background()
 			c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
 			r := emit.Result{Status: status, NextTryAt: now, ClaimSeq: c.NFe.ClaimSeq}
-			if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+			if _, err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
 				t.Fatalf("Seeding error: %s", err)
 			}
 
@@ -231,7 +231,7 @@ func TestPutEmitterNumberUsed(t *testing.T) {
 	ctx := context.Background()
 	c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	put := func(serie int, next int64) error {
@@ -277,7 +277,7 @@ func TestRecordAdvanceOtherSerie(t *testing.T) {
 	}
 
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if got := f.get(t, c.NFe.ID); got.Status != emit.StatusAuthorized || *got.Serie != 1 || *got.Numero != 7 {
@@ -299,7 +299,7 @@ func TestPutEmitterSerieUsedUp(t *testing.T) {
 	}
 	c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	if err := f.st.PutEmitter(ctx, f.acc, emitter(), 2, 1, now); err != nil {

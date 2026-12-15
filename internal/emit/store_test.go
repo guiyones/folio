@@ -207,7 +207,7 @@ func TestRecordAuthorizedAdvances(t *testing.T) {
 		Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
 		NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq,
 	}
-	if err := f.st.Record(context.Background(), c.NFe.ID, r, now.Add(time.Second)); err != nil {
+	if _, err := f.st.Record(context.Background(), c.NFe.ID, r, now.Add(time.Second)); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 
@@ -229,7 +229,7 @@ func TestRecordRejectedKeepsNumber(t *testing.T) {
 	first := f.claim(t, now)
 
 	r := emit.Result{Status: emit.StatusRejected, CStat: "225", Message: "Falha no Schema XML", NextTryAt: now, ClaimSeq: first.NFe.ClaimSeq}
-	if err := f.st.Record(context.Background(), first.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(context.Background(), first.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 
@@ -256,7 +256,7 @@ func TestRecordBlock(t *testing.T) {
 		CStat: "539", Message: "Duplicidade de NF-e com diferença na Chave de Acesso",
 		NextTryAt: now, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", ClaimSeq: c.NFe.ClaimSeq,
 	}
-	if err := f.st.Record(context.Background(), c.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(context.Background(), c.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 
@@ -293,7 +293,7 @@ func TestAfterCursor(t *testing.T) {
 	cursor = page[0].Seq
 
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, n.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, n.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	page, err = f.st.After(ctx, f.acc.ID, cursor, 10)
@@ -389,7 +389,7 @@ func TestClaimStuckHoldsAccount(t *testing.T) {
 	first := f.claim(t, now)
 
 	r := emit.Result{Status: emit.StatusSending, Message: "SEFAZ fora do ar", NextTryAt: now, Stuck: true, ClaimSeq: first.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, first.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, first.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if got := f.get(t, first.NFe.ID); !got.Stuck {
@@ -451,7 +451,7 @@ func TestClaimFairBetweenAccounts(t *testing.T) {
 			t.Fatalf("claim %d = %s (account %s), want %s", i, c.NFe.ID, c.NFe.AccountID, id)
 		}
 		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: at, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-		if err := f.st.Record(ctx, id, r, at); err != nil {
+		if _, err := f.st.Record(ctx, id, r, at); err != nil {
 			t.Fatalf("record: %v", err)
 		}
 	}
@@ -476,7 +476,7 @@ func TestRecordFence(t *testing.T) {
 		Status: emit.StatusAuthorized, CStat: "100", Protocol: "141260000000001", ProcXML: []byte("<nfeProc/>"),
 		NextTryAt: later, Numbering: emit.AdvanceNumber, ClaimSeq: winner.NFe.ClaimSeq,
 	}
-	if err := f.st.Record(ctx, winner.NFe.ID, won, later); err != nil {
+	if _, err := f.st.Record(ctx, winner.NFe.ID, won, later); err != nil {
 		t.Fatalf("winner record: %v", err)
 	}
 
@@ -485,7 +485,7 @@ func TestRecordFence(t *testing.T) {
 		{CStat: "539", Message: "Duplicidade", NextTryAt: later, Numbering: emit.Block, BlockReason: "número 7 já usado com outra chave", ClaimSeq: late.NFe.ClaimSeq},
 	}
 	for _, r := range lost {
-		if err := f.st.Record(ctx, late.NFe.ID, r, later.Add(time.Second)); !errors.Is(err, emit.ErrLost) {
+		if _, err := f.st.Record(ctx, late.NFe.ID, r, later.Add(time.Second)); !errors.Is(err, emit.ErrLost) {
 			t.Errorf("late record numbering %d: err = %v, want ErrLost", r.Numbering, err)
 		}
 	}
@@ -552,7 +552,7 @@ func TestRecordFenceSurvivesReset(t *testing.T) {
 				winner.NFe.Attempts, winner.NFe.ClaimSeq, late.NFe.Attempts, late.NFe.ClaimSeq)
 		}
 
-		if err := f.st.Record(ctx, late.NFe.ID, rejected(late), later); !errors.Is(err, emit.ErrLost) {
+		if _, err := f.st.Record(ctx, late.NFe.ID, rejected(late), later); !errors.Is(err, emit.ErrLost) {
 			t.Errorf("late record: err = %v, want ErrLost", err)
 		}
 		if got := f.get(t, late.NFe.ID); got.Status != emit.StatusSending {
@@ -569,7 +569,7 @@ func TestRecordFenceSurvivesReset(t *testing.T) {
 		second := f.claim(t, later)
 		block := emit.Result{CStat: "539", Message: "Duplicidade", NextTryAt: later, Numbering: emit.Block,
 			BlockReason: "número 7 já usado com outra chave", ClaimSeq: second.NFe.ClaimSeq}
-		if err := f.st.Record(ctx, second.NFe.ID, block, later); err != nil {
+		if _, err := f.st.Record(ctx, second.NFe.ID, block, later); err != nil {
 			t.Fatalf("block: %v", err)
 		}
 		if err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, 20, later); err != nil {
@@ -581,7 +581,7 @@ func TestRecordFenceSurvivesReset(t *testing.T) {
 				winner.NFe.Attempts, winner.NFe.ClaimSeq, late.NFe.Attempts, second.NFe.ClaimSeq)
 		}
 
-		if err := f.st.Record(ctx, late.NFe.ID, rejected(late), later); !errors.Is(err, emit.ErrLost) {
+		if _, err := f.st.Record(ctx, late.NFe.ID, rejected(late), later); !errors.Is(err, emit.ErrLost) {
 			t.Errorf("late record: err = %v, want ErrLost", err)
 		}
 		if got := f.get(t, late.NFe.ID); got.Status != emit.StatusSending || got.Numero == nil || *got.Numero != 20 {
@@ -605,7 +605,7 @@ func TestRecordLastNumberBlocks(t *testing.T) {
 	c := f.claim(t, now)
 
 	r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
-	if err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
+	if _, err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil {
 		t.Fatalf("record: %v", err)
 	}
 	if got := f.get(t, c.NFe.ID); got.Status != emit.StatusAuthorized || *got.Numero != emit.MaxNumber {
@@ -653,4 +653,56 @@ func TestDANFECancelled(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRecordReturnsBlock: Record says which block it recorded, only when
+// the account was not blocked before: by a Block, or by the note that used
+// the last number of the série.
+func TestRecordReturnsBlock(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("Advance", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+		blocked, err := f.st.Record(ctx, c.NFe.ID, r, now)
+		if err != nil || blocked != "" {
+			t.Errorf("record = %q, %v; want no block", blocked, err)
+		}
+	})
+
+	t.Run("Exhausted", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		if err := f.st.PutEmitter(ctx, f.acc, emitter(), 1, emit.MaxNumber, now); err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+		r := emit.Result{Status: emit.StatusAuthorized, CStat: "100", NextTryAt: now, Numbering: emit.AdvanceNumber, ClaimSeq: c.NFe.ClaimSeq}
+		const want = "numeração esgotada; troque a série com folio admin emitente"
+		if blocked, err := f.st.Record(ctx, c.NFe.ID, r, now); err != nil || blocked != want {
+			t.Errorf("record = %q, %v; want %q", blocked, err, want)
+		}
+	})
+
+	t.Run("Block", func(t *testing.T) {
+		t.Parallel()
+		f := setup(t)
+		c := f.claim(t, f.create(t, "pedido-1", now).CreatedAt)
+		block := emit.Result{CStat: "539", NextTryAt: now, Numbering: emit.Block, BlockReason: "número 7 já usado", ClaimSeq: c.NFe.ClaimSeq}
+		if blocked, err := f.st.Record(ctx, c.NFe.ID, block, now); err != nil || blocked != block.BlockReason {
+			t.Errorf("record = %q, %v; want %q", blocked, err, block.BlockReason)
+		}
+
+		// Already blocked: the block of a note claimed before is not news.
+		if _, err := f.db.Exec(`UPDATE emit_nfes SET claim_seq = claim_seq + 1 WHERE id = $1`, c.NFe.ID.String()); err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		block.ClaimSeq = c.NFe.ClaimSeq + 1
+		if blocked, err := f.st.Record(ctx, c.NFe.ID, block, now); err != nil || blocked != "" {
+			t.Errorf("second record = %q, %v; want no block", blocked, err)
+		}
+	})
 }
