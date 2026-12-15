@@ -52,7 +52,7 @@ func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) 
 	case errors.As(err, &blocked):
 		return conflict(blocked.Error()), nil
 	case err != nil:
-		return nil, err
+		return nil, fmt.Errorf("createnfe: accountID[%s]: %w", a.ID, err)
 	}
 	return gen.CreateNFe202JSONResponse(nfeView(nfe)), nil
 }
@@ -75,7 +75,7 @@ func (s *server) ListNFe(ctx context.Context, req gen.ListNFeRequestObject) (gen
 
 	nfes, err := s.Emit.After(ctx, a.ID, after, limit)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listnfe: accountID[%s]: %w", a.ID, err)
 	}
 
 	out := gen.NFeList{Items: make([]gen.NFe, 0, len(nfes)), NextAfter: after}
@@ -208,7 +208,7 @@ func (s *server) GetNFeEventXML(ctx context.Context, req gen.GetNFeEventXMLReque
 	}
 	eventID, err := parseID(req.EventId)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("getnfeeventxml: %w", err)
 	}
 
 	events, err := s.Emit.Events(ctx, n.ID)
@@ -246,11 +246,11 @@ func (s *server) GetNFeEventXML(ctx context.Context, req gen.GetNFeEventXMLReque
 func (s *server) ownNFe(ctx context.Context, rawAccount, rawID string) (emit.NFe, bool, error) {
 	accountID, err := parseID(rawAccount)
 	if err != nil {
-		return emit.NFe{}, false, err
+		return emit.NFe{}, false, fmt.Errorf("ownnfe: %w", err)
 	}
 	id, err := parseID(rawID)
 	if err != nil {
-		return emit.NFe{}, false, err
+		return emit.NFe{}, false, fmt.Errorf("ownnfe: %w", err)
 	}
 
 	n, err := s.Emit.ForClient(ctx, client(ctx).ID, id)
@@ -258,7 +258,7 @@ func (s *server) ownNFe(ctx context.Context, rawAccount, rawID string) (emit.NFe
 		return emit.NFe{}, false, nil
 	}
 	if err != nil {
-		return emit.NFe{}, false, err
+		return emit.NFe{}, false, fmt.Errorf("ownnfe: nfeID[%s]: %w", id, err)
 	}
 	if n.AccountID != accountID {
 		return emit.NFe{}, false, nil
