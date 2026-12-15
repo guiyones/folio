@@ -125,10 +125,10 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 		return true, fmt.Errorf("run once: note[%s]: %w", n.ID, err)
 	}
 	if res.Stuck && res.Numbering != Block {
-		log.Error("nota parada", "message", res.Message)
+		log.Error("note stuck", "message", res.Message)
 	}
 	if reason := blocks(c, res); reason != "" {
-		log.Error("emissão da conta parada", "reason", reason, "serie", c.Emitter.Serie, "key", n.Key)
+		log.Error("account emission blocked", "reason", reason, "serie", c.Emitter.Serie, "key", n.Key)
 	}
 	return true, nil
 }
@@ -177,7 +177,7 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 		case refused != nil:
 			// Never signed, so never at SEFAZ: the number is not used,
 			// and the next note takes it. Building again fails the same way.
-			log.Error("nota recusada na montagem", "err", refused)
+			log.Error("note refused when building", "err", refused)
 			return Result{Status: StatusRejected, Message: msgBuild + ": " + refused.Error()}, nil
 		}
 	}
@@ -465,7 +465,7 @@ func (w *Worker) runEvent(ctx context.Context, n NFe, ev Event, now time.Time) e
 		return err
 	}
 	if u.Stuck {
-		log.Error("evento parado", "message", u.Message)
+		log.Error("event stuck", "message", u.Message)
 	}
 	return nil
 }

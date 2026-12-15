@@ -454,7 +454,7 @@ func TestWorkerBlockLogged(t *testing.T) {
 		w.queue(t, "pedido-1")
 
 		w.run(t)
-		want := `level=ERROR msg="emissão da conta parada" nfe=`
+		want := `level=ERROR msg="account emission blocked" nfe=`
 		reason := `reason="número 7 já usado com outra chave; ajuste com folio admin emitente"`
 		if !bytes.Contains(logs.Bytes(), []byte(want)) || !bytes.Contains(logs.Bytes(), []byte(reason)) {
 			t.Errorf("log without %s and %s:\n%s", want, reason, &logs)
@@ -477,7 +477,7 @@ func TestWorkerBlockLogged(t *testing.T) {
 		if e := w.emitter(t); e.BlockedReason == "" {
 			t.Fatalf("Seeding error: the account was not blocked")
 		}
-		want := `level=ERROR msg="emissão da conta parada" nfe=`
+		want := `level=ERROR msg="account emission blocked" nfe=`
 		reason := `reason="numeração esgotada; troque a série com folio admin emitente"`
 		if !bytes.Contains(logs.Bytes(), []byte(want)) || !bytes.Contains(logs.Bytes(), []byte(reason)) {
 			t.Errorf("log without %s and %s:\n%s", want, reason, &logs)
@@ -678,7 +678,7 @@ func TestWorkerLostLease(t *testing.T) {
 	}
 }
 
-// TestWorkerStuckLoggedAfterRecord: "nota parada" is what Record stored. A
+// TestWorkerStuckLoggedAfterRecord: "note stuck" is what Record stored. A
 // worker that lost the lease on its last attempt stored nothing, so it does
 // not say the note is stuck.
 func TestWorkerStuckLoggedAfterRecord(t *testing.T) {
@@ -710,8 +710,8 @@ func TestWorkerStuckLoggedAfterRecord(t *testing.T) {
 		if got := w.get(t, n.ID); !got.Stuck {
 			t.Fatalf("note stuck %v attempts %d, want stuck", got.Stuck, got.Attempts)
 		}
-		if !bytes.Contains(logs.Bytes(), []byte("nota parada")) {
-			t.Errorf("log without \"nota parada\":\n%s", logs)
+		if !bytes.Contains(logs.Bytes(), []byte("note stuck")) {
+			t.Errorf("log without \"note stuck\":\n%s", logs)
 		}
 	})
 
@@ -732,8 +732,8 @@ func TestWorkerStuckLoggedAfterRecord(t *testing.T) {
 		if got := w.get(t, n.ID); got.Stuck {
 			t.Fatalf("the late worker's result was stored: stuck with attempts %d", got.Attempts)
 		}
-		if bytes.Contains(logs.Bytes(), []byte("nota parada")) {
-			t.Errorf("log says \"nota parada\" for a result that was dropped:\n%s", logs)
+		if bytes.Contains(logs.Bytes(), []byte("note stuck")) {
+			t.Errorf("log says \"note stuck\" for a result that was dropped:\n%s", logs)
 		}
 	})
 }
