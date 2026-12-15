@@ -165,35 +165,54 @@ func issue(ctx context.Context, sf sefazDeps, sub string, args []string, out io.
 // emitir, without building another: same key, same cNF. The environment is
 // the note's tpAmb and the authorizer the one of the UF in its key.
 func resend(ctx context.Context, sf sefazDeps, pfxPath, signedName string, out io.Writer) error {
+	sn, err := openSigned(pfxPath, signedName)
+	if err != nil {
+		return err
+	}
+	if err := checkExpiry(sn.cert); err != nil {
+		return err
+	}
+	if cnpj := dfe.KeyCNPJ(sn.key); cnpj != sn.cert.CNPJ {
+		return fmt.Errorf("a nota é de %s, mas o certificado é de %s", cnpj, sn.cert.CNPJ)
+	}
+
+	client, err := sf.keyClient(sn.cert, int(sn.env), sn.key)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "chave %s\n", sn.key)
+	return send(ctx, sf, client, sn.xml, sn.key, pfxPath, signedName, out)
+}
+
+// signedNote is a note signed by montar or emitir, read back from disk,
+// with the certificate that goes with it.
+type signedNote struct {
+	xml  []byte
+	key  string
+	env  dfe.Env // the note's tpAmb
+	cert *dfe.Certificate
+}
+
+// openSigned reads the note signed in signedName and opens the certificate
+// at pfxPath.
+func openSigned(pfxPath, signedName string) (signedNote, error) {
 	signed, err := os.ReadFile(signedName)
 	if err != nil {
-		return fmt.Errorf("lendo %s: %w", filepath.Base(signedName), err)
+		return signedNote{}, fmt.Errorf("lendo %s: %w", filepath.Base(signedName), err)
 	}
 	key, err := dfe.NoteKey(signed)
 	if err != nil {
-		return err
+		return signedNote{}, err
 	}
 	env, err := dfe.NoteEnv(signed)
 	if err != nil {
-		return err
+		return signedNote{}, err
 	}
 	cert, err := loadCert(pfxPath)
 	if err != nil {
-		return err
+		return signedNote{}, err
 	}
-	if err := checkExpiry(cert); err != nil {
-		return err
-	}
-	if cnpj := dfe.KeyCNPJ(key); cnpj != cert.CNPJ {
-		return fmt.Errorf("a nota é de %s, mas o certificado é de %s", cnpj, cert.CNPJ)
-	}
-
-	client, err := sf.keyClient(cert, int(env), key)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "chave %s\n", key)
-	return send(ctx, sf, client, signed, key, pfxPath, signedName, out)
+	return signedNote{xml: signed, key: key, env: env, cert: cert}, nil
 }
 
 // checkExpiry refuses a certificate past its validity: SEFAZ would refuse
@@ -350,31 +369,19 @@ func consultar(ctx context.Context, sf sefazDeps, args []string, out io.Writer) 
 		return errors.New("--pfx e --xml são obrigatórios")
 	}
 
-	signed, err := os.ReadFile(*xmlPath)
-	if err != nil {
-		return fmt.Errorf("lendo %s: %w", filepath.Base(*xmlPath), err)
-	}
-	key, err := dfe.NoteKey(signed)
+	sn, err := openSigned(*pfxPath, *xmlPath)
 	if err != nil {
 		return err
 	}
-	env, err := dfe.NoteEnv(signed)
+	client, err := sf.keyClient(sn.cert, int(sn.env), sn.key)
 	if err != nil {
 		return err
 	}
-	cert, err := loadCert(*pfxPath)
-	if err != nil {
-		return err
-	}
-	client, err := sf.keyClient(cert, int(env), key)
-	if err != nil {
-		return err
-	}
-	r, err := client.ConsultaProtocolo(ctx, signed, key)
+	r, err := client.ConsultaProtocolo(ctx, sn.xml, sn.key)
 	if err != nil {
 		return fmt.Errorf("nfe consultar: %w", err)
 	}
-	return report(r, key, *pfxPath, *xmlPath, true, out)
+	return report(r, sn.key, *pfxPath, *xmlPath, true, out)
 }
 
 // danfePDF draws the DANFE of the -proc.xml that emitir or consultar wrote.
