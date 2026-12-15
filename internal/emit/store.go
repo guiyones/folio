@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/platform/db"
 	"github.com/jmoiron/sqlx"
 )
@@ -63,7 +64,7 @@ func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, referen
 		return NFe{}, fmt.Errorf("queue: %w", &BlockedError{Reason: e.BlockedReason})
 	}
 
-	const qc = `SELECT EXISTS (SELECT 1 FROM certificates WHERE account_id = $1 AND not_after > $2)`
+	qc := `SELECT ` + account.CertInDateSQL("$1", "$2")
 
 	var certOK bool
 	if err := s.db.GetContext(ctx, &certOK, qc, accountID.String(), now); err != nil {
@@ -185,13 +186,12 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 // stays open while SEFAZ answers. The scan's pause does not stop the
 // emission. found is false when there is nothing to send.
 func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (c Claimed, found bool, err error) {
-	const ql = `
+	ql := `
 	SELECT e.account_id, e.data, e.serie, e.next_number, e.blocked_reason, e.updated_at, a.cnpj, a.uf, c.cert_ok
 	FROM emitters e
 	JOIN accounts a ON a.id = e.account_id
 	CROSS JOIN LATERAL (
-		SELECT EXISTS (
-			SELECT 1 FROM certificates x WHERE x.account_id = e.account_id AND x.not_after > $1) AS cert_ok
+		SELECT ` + account.CertInDateSQL("e.account_id", "$1") + ` AS cert_ok
 	) c
 	CROSS JOIN LATERAL (
 		SELECT MIN(w.next_try_at) AS due FROM (
@@ -415,14 +415,14 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 // as they are. It returns the accounts whose notes changed, once each. An
 // account another transaction holds is left for the next call.
 func (s *Store) MarkWaitingForCert(ctx context.Context, now time.Time) ([]CertWait, error) {
-	const q = `
+	q := `
 	WITH x AS (
 		SELECT e.account_id, k.expired, CASE WHEN k.expired THEN $2 ELSE $3 END AS message
 		FROM emitters e
 		CROSS JOIN LATERAL (
 			SELECT EXISTS (SELECT 1 FROM certificates c WHERE c.account_id = e.account_id) AS expired
 		) k
-		WHERE NOT EXISTS (SELECT 1 FROM certificates c WHERE c.account_id = e.account_id AND c.not_after > $1)
+		WHERE NOT ` + account.CertInDateSQL("e.account_id", "$1") + `
 			AND EXISTS (
 				SELECT 1 FROM emit_nfes n
 				WHERE n.account_id = e.account_id AND ` + dueNote + `

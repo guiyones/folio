@@ -74,9 +74,18 @@ type StoredCert struct {
 // the scan warns in the log and the API shows expiring_soon.
 const CertWarn = 30 * 24 * time.Hour
 
-// Expired reports whether the certificate is no longer valid at now.
+// Expired reports whether the certificate is no longer valid at now. The
+// same rule, for SQL, is CertInDateSQL: keep the two together.
 func (sc StoredCert) Expired(now time.Time) bool {
 	return !sc.NotAfter.After(now)
+}
+
+// CertInDateSQL returns the SQL condition that the account whose id is in
+// accountCol has a certificate in date at nowParam (a parameter, like
+// "$1"): the rule of StoredCert.Expired, negated, for the queries of other
+// packages.
+func CertInDateSQL(accountCol, nowParam string) string {
+	return `EXISTS (SELECT 1 FROM certificates cin WHERE cin.account_id = ` + accountCol + ` AND cin.not_after > ` + nowParam + `)`
 }
 
 // ExpiringSoon reports whether the certificate expires within CertWarn of
