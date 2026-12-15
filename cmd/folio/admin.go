@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -242,13 +241,9 @@ func emitente(ctx context.Context, accounts *account.Store, emitters *emit.Store
 		return fmt.Errorf("--proximo vai de 1 a %d", emit.MaxNumber)
 	}
 
-	raw, err := os.ReadFile(args.path)
-	if err != nil {
-		return fmt.Errorf("lendo o emitente: %w", err)
-	}
 	var d dfe.Emitter
-	if err := json.Unmarshal(raw, &d); err != nil {
-		return fmt.Errorf("emitente %s não é um JSON válido: %w", args.path, err)
+	if err := readJSON(args.path, &d); err != nil {
+		return err
 	}
 
 	a, err := accounts.ByID(ctx, id)

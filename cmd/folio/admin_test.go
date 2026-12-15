@@ -144,6 +144,22 @@ func TestAdminEmitente(t *testing.T) {
 	}
 	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "889", "--proximo", "999999999")
 	run(t, "emitente", "--account", acc, "--emitente", path, "--serie", "0", "--proximo", "1")
+
+	// A misspelled field or anything after the object is refused, not
+	// silently dropped.
+	for name, c := range map[string]struct{ data, want string }{
+		"campo desconhecido": {`{"name":"Franquia Ltda","fantasia":"Franquia"}`, `unknown field "fantasia"`},
+		"depois do objeto":   {data + `{}`, "dados depois do objeto JSON"},
+	} {
+		bad := t.TempDir() + "/emitente.json"
+		if err := os.WriteFile(bad, []byte(c.data), 0o600); err != nil {
+			t.Fatalf("writing emitente: %v", err)
+		}
+		err := admin(context.Background(), []string{"emitente", "--account", acc, "--emitente", bad, "--serie", "1", "--proximo", "1"}, &out)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", name, err, c.want)
+		}
+	}
 }
 
 func TestAdminErrors(t *testing.T) {
