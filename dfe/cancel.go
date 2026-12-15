@@ -35,7 +35,7 @@ type CancelRequest struct {
 // Cancelar sends the cancellation (event 110111) of the note r.Key to the
 // authorizer of the emitter's state, not to the Ambiente Nacional. 135 and
 // 155 (accepted after the deadline) are success, with the procEventoNFe in
-// XML; 573 gives Duplicate, the event was already there. Any other answer,
+// XML; 573 gives EventOutcomeAlready, the event was already there. Any other answer,
 // such as 501 (deadline over), is a *RejectedError, whose Outcome tells a
 // refusal from a service that is down and from 218, the note is already
 // cancelled. An invalid request, a Client without authorizer or a signature

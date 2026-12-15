@@ -39,17 +39,16 @@ const (
 
 // EventResult is the answer of SEFAZ to an event. CStat is 135 or, for a
 // cancellation accepted after the deadline, 155, and Outcome is
-// EventOutcomeRegistered. Duplicate (Outcome EventOutcomeAlready) means the
-// event was already registered, which counts as success. XML is the
+// EventOutcomeRegistered. EventOutcomeAlready means the event was already
+// registered (573), which counts as success. XML is the
 // procEventoNFe, the signed event followed by the retEvento; it is nil for
 // a duplicate, whose answer is a refusal and not a receipt.
 type EventResult struct {
-	Outcome   EventOutcome
-	CStat     string
-	Motivo    string
-	Protocol  string
-	Duplicate bool
-	XML       []byte
+	Outcome  EventOutcome
+	CStat    string
+	Motivo   string
+	Protocol string
+	XML      []byte
 }
 
 // RejectedError is an answer of SEFAZ that does not register the event.
@@ -216,7 +215,7 @@ func parseEventReturn(data, signed []byte, e event) (EventResult, error) {
 	switch {
 	case r.CStat == CStatEventoOK, slices.Contains(e.ok, r.CStat):
 	case r.CStat == CStatEventoDup:
-		r.Outcome, r.Duplicate = EventOutcomeAlready, true
+		r.Outcome = EventOutcomeAlready
 		return r, nil
 	default:
 		return EventResult{}, e.rejected(r.CStat, r.Motivo)

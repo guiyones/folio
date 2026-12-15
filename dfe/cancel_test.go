@@ -82,7 +82,7 @@ func TestCancelarOK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cancelar: %v", err)
 	}
-	if r.CStat != "135" || r.Duplicate || r.Protocol != "141260000054321" || r.Motivo != "Evento registrado e vinculado a NF-e" {
+	if r.CStat != "135" || r.Outcome != dfe.EventOutcomeRegistered || r.Protocol != "141260000054321" || r.Motivo != "Evento registrado e vinculado a NF-e" {
 		t.Errorf("result = %+v", r)
 	}
 
@@ -213,7 +213,7 @@ func TestCancelarCodes(t *testing.T) {
 			if err != nil {
 				t.Fatalf("cancelar: %v", err)
 			}
-			if r.CStat != tt.cStat || r.Duplicate != tt.wantDuplicate || (r.XML != nil) != tt.wantXML {
+			if r.CStat != tt.cStat || (r.Outcome == dfe.EventOutcomeAlready) != tt.wantDuplicate || (r.XML != nil) != tt.wantXML {
 				t.Errorf("result = %+v", r)
 			}
 		})
@@ -317,7 +317,7 @@ func TestEventReturnOfOtherEvent(t *testing.T) {
 }
 
 // A refusal or a duplicate about another note says nothing about the event
-// sent: it is an error, not a RejectedError nor a Duplicate.
+// sent: it is an error, not a RejectedError nor an EventOutcomeAlready.
 func TestEventReturnOfOtherEventRefused(t *testing.T) {
 	other := strings.Repeat("9", 44)
 

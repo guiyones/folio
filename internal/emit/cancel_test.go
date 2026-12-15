@@ -861,7 +861,7 @@ func TestWorkerCancelDuplicate(t *testing.T) {
 		name string
 		step step
 	}{
-		{"573", step{method: "Cancelar", event: dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", Motivo: "Rejeição: Duplicidade de evento", Duplicate: true}}},
+		{"573", step{method: "Cancelar", event: dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", Motivo: "Rejeição: Duplicidade de evento"}}},
 		{"218", step{method: "Cancelar", err: &dfe.RejectedError{Outcome: dfe.EventOutcomeAlready, CStat: "218", Motivo: "Rejeição: NF-e já está cancelada na base de dados da SEFAZ"}}},
 	}
 	for _, tt := range tests {
@@ -896,7 +896,7 @@ func TestWorkerCancelDuplicate(t *testing.T) {
 // event waits and is tried again.
 func TestWorkerCancelDuplicateStillAuthorized(t *testing.T) {
 	t.Parallel()
-	dup := step{method: "Cancelar", event: dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", Motivo: "Rejeição: Duplicidade de evento", Duplicate: true}}
+	dup := step{method: "Cancelar", event: dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", Motivo: "Rejeição: Duplicidade de evento"}}
 	w := setupWorker(t,
 		step{method: "Autorizar", res: authorized()},
 		dup,
