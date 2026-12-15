@@ -309,6 +309,33 @@ func TestCreateNFeNoValidCertificate409(t *testing.T) {
 	}
 }
 
+func TestCreateNFeBlocked409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.withEmitter(tn.account)
+	queued := a.queued(tn, "pedido-1")
+
+	const reason = "numeração esgotada; troque a série com folio admin emitente"
+	if _, err := a.db.Exec(`UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`, tn.account.ID.String(), reason); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	r := a.postNFe(tn.account, tn.key, "pedido-2", nota(t, "pedido pedido-2", nil))
+	if r.status != http.StatusConflict || r.errorMessage(t) != "emissão parada: "+reason {
+		t.Errorf("new: status = %d %s", r.status, r.body)
+	}
+
+	r = a.postNFe(tn.account, tn.key, "pedido-1", nota(t, "pedido pedido-1", nil))
+	var again nfeView
+	if r.status != http.StatusAccepted {
+		t.Fatalf("again: status = %d %s", r.status, r.body)
+	}
+	r.json(t, &again)
+	if again.ID != queued.ID {
+		t.Errorf("again = %s, want %s", again.ID, queued.ID)
+	}
+}
+
 func TestNFeOtherClient404(t *testing.T) {
 	t.Parallel()
 	a := setup(t)

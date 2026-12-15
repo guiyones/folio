@@ -146,7 +146,26 @@ func (w *Worker) RunOnce(ctx context.Context) (ran bool, err error) {
 	if res.Stuck && res.Numbering != Block {
 		log.Error("nota parada", "message", res.Message)
 	}
+	if reason := blocks(c, res); reason != "" {
+		log.Error("emissão da conta parada", "reason", reason, "serie", c.Emitter.Serie, "key", n.Key)
+	}
 	return true, nil
+}
+
+// blocks returns why recording res, from the claim c, stopped the
+// account's emission, as Store.Record decides it: a Block, or the note
+// that used the last number of the emitter's série. It is empty when the
+// emission goes on.
+func blocks(c Claimed, res Result) string {
+	n := c.NFe
+	switch {
+	case res.Numbering == Block:
+		return res.BlockReason
+	case res.Numbering == AdvanceNumber && n.Serie != nil && n.Numero != nil &&
+		*n.Serie == c.Emitter.Serie && *n.Numero >= MaxNumber:
+		return msgExhausted
+	}
+	return ""
 }
 
 // step does the work of one claim and says what to record; RunOnce sets
@@ -360,8 +379,8 @@ func (w *Worker) answer(r dfe.AuthResult, n NFe, log *slog.Logger) Result {
 	case dfe.OutcomeUnavailable:
 		return Result{Status: StatusSending, CStat: r.CStat, Message: r.Motivo}
 	case dfe.OutcomeNumberUsed:
+		// RunOnce logs the block once it is recorded.
 		reason := fmt.Sprintf("número %d já usado com outra chave; ajuste com folio admin emitente", *n.Numero)
-		log.Error("number used with another key", "numero", *n.Numero, "key", n.Key)
 		return Result{CStat: r.CStat, Message: reason, Numbering: Block, BlockReason: reason}
 	default:
 		// Duplicate, or anything that does not say what happened.

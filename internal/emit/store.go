@@ -154,9 +154,10 @@ type Result struct {
 // Queue checks the note against the account's emitter and queues it under
 // idemKey. Nothing invalid reaches the queue: the worker would only fail on
 // it until the note got stuck. It returns ErrNoEmitter for an account with
-// no emitter, ErrNoCertificate for one without a certificate in date, the
-// dfe.Problems of a note SEFAZ would refuse, and ErrIdemConflict as Create
-// does.
+// no emitter, a BlockedError for one whose emission stopped,
+// ErrNoCertificate for one without a certificate in date, the dfe.Problems
+// of a note SEFAZ would refuse, and ErrIdemConflict as Create does. The
+// notes already in the queue of a blocked account stay there.
 func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, now time.Time) (NFe, error) {
 	body, hash, err := encodeNote(n, reference)
 	if err != nil {
@@ -186,6 +187,9 @@ func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, referen
 	e, err := s.Emitter(ctx, accountID)
 	if err != nil {
 		return NFe{}, fmt.Errorf("queue: %w", err)
+	}
+	if e.BlockedReason != "" {
+		return NFe{}, fmt.Errorf("queue: %w", &BlockedError{Reason: e.BlockedReason})
 	}
 
 	const qc = `SELECT EXISTS (SELECT 1 FROM certificates WHERE account_id = $1 AND not_after > $2)`

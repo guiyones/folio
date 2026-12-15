@@ -151,3 +151,35 @@ func TestQueueNoValidCertificate(t *testing.T) {
 		t.Errorf("rows = %d, want 1", got)
 	}
 }
+
+// A blocked account gets no new note, and the client reads why. A request
+// that comes again still gets its note, and the notes in the queue stay.
+func TestQueueBlocked(t *testing.T) {
+	t.Parallel()
+	f, n := setupQueue(t)
+	ctx := context.Background()
+
+	first, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "", n, now)
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	const reason = "numeração esgotada; troque a série com folio admin emitente"
+	if _, err := f.db.Exec(`UPDATE emitters SET blocked_reason = $2 WHERE account_id = $1`, f.acc.ID.String(), reason); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	_, err = f.st.Queue(ctx, f.acc.ID, "pedido-2", "", n, now)
+	var blocked *emit.BlockedError
+	if !errors.Is(err, emit.ErrBlocked) || !errors.As(err, &blocked) || blocked.Error() != "emissão parada: "+reason {
+		t.Errorf("err = %v, want ErrBlocked with the reason", err)
+	}
+	if again, err := f.st.Queue(ctx, f.acc.ID, "pedido-1", "", n, now); err != nil || again.ID != first.ID {
+		t.Errorf("same request again = %v, %v; want note %s", again.ID, err, first.ID)
+	}
+	if got := f.get(t, first.ID); got.Status != emit.StatusQueued {
+		t.Errorf("queued note = %s, want na_fila", got.Status)
+	}
+	if got := f.count(t); got != 1 {
+		t.Errorf("rows = %d, want 1", got)
+	}
+}

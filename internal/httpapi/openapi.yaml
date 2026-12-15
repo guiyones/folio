@@ -256,7 +256,9 @@ paths:
         criar outra. A mesma chave com outro conteúdo responde 409.
 
         Um pedido novo também responde 409, sem nada entrar na fila, quando a conta não
-        tem dados de emitente ou não tem certificado válido (ausente ou vencido).
+        tem dados de emitente, não tem certificado válido (ausente ou vencido) ou está com
+        a emissão parada (a mensagem diz o motivo, como a numeração esgotada). As notas
+        que já estavam na fila esperam a conta voltar.
       parameters:
         - name: Idempotency-Key
           in: header

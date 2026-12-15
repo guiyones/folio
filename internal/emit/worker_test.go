@@ -441,6 +441,50 @@ func TestWorkerNumberUsedBlocks(t *testing.T) {
 	}
 }
 
+// TestWorkerBlockLogged: the worker logs an error when the account's
+// emission stops, by a 539 or by the last number of the série.
+func TestWorkerBlockLogged(t *testing.T) {
+	t.Parallel()
+
+	t.Run("539", func(t *testing.T) {
+		t.Parallel()
+		w := setupWorker(t, step{method: "Autorizar", res: outcome(dfe.OutcomeNumberUsed, "539", "Rejeição: Duplicidade de NF-e com diferença na Chave de Acesso")})
+		var logs bytes.Buffer
+		w.worker.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		w.queue(t, "pedido-1")
+
+		w.run(t)
+		want := `level=ERROR msg="emissão da conta parada" nfe=`
+		reason := `reason="número 7 já usado com outra chave; ajuste com folio admin emitente"`
+		if !bytes.Contains(logs.Bytes(), []byte(want)) || !bytes.Contains(logs.Bytes(), []byte(reason)) {
+			t.Errorf("log without %s and %s:\n%s", want, reason, &logs)
+		}
+	})
+
+	t.Run("Exhausted", func(t *testing.T) {
+		t.Parallel()
+		w := setupWorker(t, step{method: "Autorizar", res: authorized()})
+		var e dfe.Emitter
+		readJSON(t, "../../docs/exemplos/emitente.json", &e)
+		if err := w.st.PutEmitter(context.Background(), w.acc, e, 1, emit.MaxNumber, w.now); err != nil {
+			t.Fatalf("Seeding error: %s", err)
+		}
+		var logs bytes.Buffer
+		w.worker.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		w.queue(t, "pedido-1")
+
+		w.run(t)
+		if e := w.emitter(t); e.BlockedReason == "" {
+			t.Fatalf("Seeding error: the account was not blocked")
+		}
+		want := `level=ERROR msg="emissão da conta parada" nfe=`
+		reason := `reason="numeração esgotada; troque a série com folio admin emitente"`
+		if !bytes.Contains(logs.Bytes(), []byte(want)) || !bytes.Contains(logs.Bytes(), []byte(reason)) {
+			t.Errorf("log without %s and %s:\n%s", want, reason, &logs)
+		}
+	})
+}
+
 func TestWorkerUnavailableBacksOff(t *testing.T) {
 	t.Parallel()
 	w := setupWorker(t, step{method: "Autorizar", res: outcome(dfe.OutcomeUnavailable, "108", "Serviço Paralisado Momentaneamente")})

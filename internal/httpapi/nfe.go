@@ -39,6 +39,7 @@ func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) 
 	}
 
 	nfe, err := s.Emit.Queue(ctx, a.ID, req.Params.IdempotencyKey, req.Body.Reference, n, s.Now())
+	var blocked *emit.BlockedError
 	switch {
 	case errors.As(err, &problems):
 		return refused(problems), nil
@@ -48,6 +49,8 @@ func (s *server) CreateNFe(ctx context.Context, req gen.CreateNFeRequestObject) 
 		return conflict(emit.ErrNoEmitter.Error()), nil
 	case errors.Is(err, emit.ErrNoCertificate):
 		return conflict(emit.ErrNoCertificate.Error()), nil
+	case errors.As(err, &blocked):
+		return conflict(blocked.Error()), nil
 	case err != nil:
 		return nil, err
 	}
