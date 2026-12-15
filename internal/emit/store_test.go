@@ -10,7 +10,6 @@ import (
 
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/internal/account"
-	"github.com/guiyones/folio/internal/danfe"
 	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 	"github.com/jmoiron/sqlx"
@@ -621,11 +620,11 @@ func TestRecordLastNumberBlocks(t *testing.T) {
 	}
 }
 
-// TestDANFEMark checks which notes have a DANFE and with which mark: only
+// TestDANFECancelled checks which notes have a DANFE and with which mark: only
 // an authorized note has one, and it keeps it, stamped, after cancelled.
 // While the cancellation is not registered the note is still valid at
 // SEFAZ, and its DANFE has no mark.
-func TestDANFEMark(t *testing.T) {
+func TestDANFECancelled(t *testing.T) {
 	t.Parallel()
 	proc := []byte("<nfeProc/>")
 
@@ -633,24 +632,24 @@ func TestDANFEMark(t *testing.T) {
 		name   string
 		status emit.Status
 		proc   []byte
-		want   danfe.Mark
+		want   bool
 		err    error
 	}{
-		{"Authorized", emit.StatusAuthorized, proc, danfe.NoMark, nil},
-		{"Cancelled", emit.StatusCancelled, proc, danfe.Cancelled, nil},
-		{"AuthorizedNoProc", emit.StatusAuthorized, nil, danfe.NoMark, emit.ErrNoDANFE},
-		{"CancelledNoProc", emit.StatusCancelled, nil, danfe.NoMark, emit.ErrNoDANFE},
-		{"Denied", emit.StatusDenied, proc, danfe.NoMark, emit.ErrNoDANFE},
-		{"Cancelling", emit.StatusCancelling, proc, danfe.NoMark, nil},
-		{"CancellingNoProc", emit.StatusCancelling, nil, danfe.NoMark, emit.ErrNoDANFE},
-		{"Queued", emit.StatusQueued, nil, danfe.NoMark, emit.ErrNoDANFE},
-		{"Rejected", emit.StatusRejected, nil, danfe.NoMark, emit.ErrNoDANFE},
+		{"Authorized", emit.StatusAuthorized, proc, false, nil},
+		{"Cancelled", emit.StatusCancelled, proc, true, nil},
+		{"AuthorizedNoProc", emit.StatusAuthorized, nil, false, emit.ErrNoDANFE},
+		{"CancelledNoProc", emit.StatusCancelled, nil, false, emit.ErrNoDANFE},
+		{"Denied", emit.StatusDenied, proc, false, emit.ErrNoDANFE},
+		{"Cancelling", emit.StatusCancelling, proc, false, nil},
+		{"CancellingNoProc", emit.StatusCancelling, nil, false, emit.ErrNoDANFE},
+		{"Queued", emit.StatusQueued, nil, false, emit.ErrNoDANFE},
+		{"Rejected", emit.StatusRejected, nil, false, emit.ErrNoDANFE},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := emit.NFe{Status: tt.status, ProcXML: tt.proc}.DANFEMark()
+			got, err := emit.NFe{Status: tt.status, ProcXML: tt.proc}.DANFECancelled()
 			if !errors.Is(err, tt.err) || got != tt.want {
-				t.Errorf("DANFEMark = %v, %v; want %v, %v", got, err, tt.want, tt.err)
+				t.Errorf("DANFECancelled = %v, %v; want %v, %v", got, err, tt.want, tt.err)
 			}
 		})
 	}

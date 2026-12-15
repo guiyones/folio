@@ -32,7 +32,7 @@ var (
 	// has no stuck event.
 	ErrNotStuck = errors.New("a nota não está parada")
 
-	// ErrNoDANFE is returned by DANFEMark for a note that was never
+	// ErrNoDANFE is returned by DANFECancelled for a note that was never
 	// authorized.
 	ErrNoDANFE = errors.New("a nota não tem DANFE")
 

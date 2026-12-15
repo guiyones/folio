@@ -110,14 +110,14 @@ func (s *server) GetNFeXML(ctx context.Context, req gen.GetNFeXMLRequestObject) 
 }
 
 // GetNFePDF draws the DANFE of the note from its nfeProc. Which notes have
-// one, and with which mark, is in emit.NFe.DANFEMark.
+// one, and with which mark, is in emit.NFe.DANFECancelled.
 func (s *server) GetNFePDF(ctx context.Context, req gen.GetNFePDFRequestObject) (gen.GetNFePDFResponseObject, error) {
 	n, found, err := s.ownNFe(ctx, req.Id, req.NfeId)
 	if err != nil || !found {
 		return gen.GetNFePDF404JSONResponse{NotFoundJSONResponse: notFound("nota")}, err
 	}
 
-	mark, err := n.DANFEMark()
+	cancelled, err := n.DANFECancelled()
 	if errors.Is(err, emit.ErrNoDANFE) {
 		msg := fmt.Sprintf("%s (situação %s)", emit.ErrNoDANFE, n.Status)
 		if n.Status == emit.StatusCancelled && len(n.ProcXML) == 0 {
@@ -129,6 +129,10 @@ func (s *server) GetNFePDF(ctx context.Context, req gen.GetNFePDFRequestObject) 
 		return nil, fmt.Errorf("getnfepdf: nfeID[%s]: %w", n.ID, err)
 	}
 
+	mark := danfe.NoMark
+	if cancelled {
+		mark = danfe.Cancelled
+	}
 	pdf, err := danfe.Render(n.ProcXML, mark)
 	if err != nil {
 		return nil, fmt.Errorf("getnfepdf: nfeID[%s]: %w", n.ID, err)

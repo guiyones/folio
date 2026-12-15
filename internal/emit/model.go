@@ -5,7 +5,6 @@ import (
 	"uuid"
 
 	"github.com/guiyones/folio/dfe"
-	"github.com/guiyones/folio/internal/danfe"
 )
 
 // MaxNumber is the last number of a série.
@@ -67,22 +66,22 @@ type NFe struct {
 	CancelStuck bool
 }
 
-// DANFEMark returns the mark the DANFE of the note is drawn with, or
-// ErrNoDANFE. Only an authorized note has a DANFE, and it keeps it, stamped,
-// after being cancelled; while the cancellation is not registered
-// (cancelando) the note is still valid at SEFAZ and the DANFE has no mark.
-// A denied note has a nfeProc but no DANFE.
-func (n NFe) DANFEMark() (danfe.Mark, error) {
+// DANFECancelled says whether the DANFE of the note is drawn with the
+// CANCELADA mark, or returns ErrNoDANFE. Only an authorized note has a
+// DANFE, and it keeps it, stamped, after being cancelled; while the
+// cancellation is not registered (cancelando) the note is still valid at
+// SEFAZ and the DANFE has no mark. A denied note has a nfeProc but no DANFE.
+func (n NFe) DANFECancelled() (bool, error) {
 	if len(n.ProcXML) == 0 {
-		return danfe.NoMark, ErrNoDANFE
+		return false, ErrNoDANFE
 	}
 	switch n.Status {
 	case StatusAuthorized, StatusCancelling:
-		return danfe.NoMark, nil
+		return false, nil
 	case StatusCancelled:
-		return danfe.Cancelled, nil
+		return true, nil
 	}
-	return danfe.NoMark, ErrNoDANFE
+	return false, ErrNoDANFE
 }
 
 // Claimed is what the worker took: a note to send or, when Event is not
