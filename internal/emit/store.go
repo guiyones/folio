@@ -302,7 +302,10 @@ func (s *Store) create(ctx context.Context, accountID uuid.UUID, idemKey, refere
 //   - A note in enviando or verificando holds the account: it is taken
 //     when due, and until then nothing is. A stuck one waits for Retry and
 //     holds only the notes in the queue: the events go on, since the
-//     deadline of a cancellation does not wait for an operator.
+//     deadline of a cancellation does not wait for an operator. A note
+//     retried while an event of the account is in its lease (claimed,
+//     attempts above 0 and next_try_at ahead, so maybe at SEFAZ) waits for
+//     that event's answer, or for its lease to end.
 //   - With none in the way, the events in the queue hold the notes of the
 //     account, from the request until their final answer: a due event that is not
 //     stuck is taken, and while any event waits, for its next try or stuck
@@ -337,7 +340,11 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 		SELECT MIN(w.next_try_at) AS due FROM (
 			SELECT n.next_try_at FROM emit_nfes n
 			WHERE n.account_id = e.account_id AND n.next_try_at <= $1 AND e.blocked_reason = '' AND c.cert_ok AND (
-				(n.status IN ('enviando', 'verificando') AND NOT n.stuck)
+				(n.status IN ('enviando', 'verificando') AND NOT n.stuck
+					AND NOT EXISTS (
+						SELECT 1 FROM emit_events v JOIN emit_nfes m ON m.id = v.nfe_id
+						WHERE m.account_id = e.account_id AND v.status = 'na_fila' AND v.attempts > 0
+							AND v.next_try_at > $1 AND NOT v.stuck))
 				OR (n.status = 'na_fila'
 					AND NOT EXISTS (
 						SELECT 1 FROM emit_nfes m
@@ -365,6 +372,14 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 	WHERE account_id = $1 AND status IN ('enviando', 'verificando')
 	ORDER BY created_at, id
 	LIMIT 1`
+
+	// An event of the account in its lease: a worker took it, and it may
+	// be at SEFAZ.
+	const qe = `
+	SELECT EXISTS (
+		SELECT 1 FROM emit_events v
+		JOIN emit_nfes n ON n.id = v.nfe_id
+		WHERE n.account_id = $1 AND v.status = 'na_fila' AND v.attempts > 0 AND v.next_try_at > $2 AND NOT v.stuck)`
 
 	// The events in the queue of the account, the ones that can be taken
 	// first: the first row says whether there is one to take or one to
@@ -441,6 +456,13 @@ func (s *Store) Claim(ctx context.Context, now time.Time, lease time.Duration) (
 			// account, or one without a certificate in date, it is not
 			// taken either.
 			if flying.NextTryAt.After(now) || emitter.BlockedReason != "" || !er.CertOK {
+				return nil
+			}
+			var eventOut bool
+			if err := tx.GetContext(ctx, &eventOut, qe, er.AccountID, now); err != nil {
+				return fmt.Errorf("querying the events in lease: %w", db.Map(err))
+			}
+			if eventOut {
 				return nil
 			}
 			if err := tx.GetContext(ctx, &row, qt, flying.ID, now.Add(lease), now); err != nil {

@@ -255,6 +255,61 @@ func TestClaimEventPastStuckNote(t *testing.T) {
 	}
 }
 
+// TestClaimRetriedNoteWaitsForEventInLease: a stuck note lets the
+// cancellation go; retried while the event is in its lease (maybe at
+// SEFAZ), the note waits for the event's answer, and the account does not
+// hold the other accounts meanwhile.
+func TestClaimRetriedNoteWaitsForEventInLease(t *testing.T) {
+	t.Parallel()
+	f := setup(t)
+	ctx := context.Background()
+	f.create(t, "pedido-1", now)
+	a := f.authorize(t, now)
+
+	f.create(t, "pedido-2", now)
+	flying := f.claim(t, now)
+	stuck := emit.Result{Status: emit.StatusChecking, Message: "falha de comunicação com a SEFAZ", NextTryAt: now, Stuck: true, ClaimSeq: flying.NFe.ClaimSeq}
+	if err := f.st.Record(ctx, flying.NFe.ID, stuck, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	if _, err := f.st.RequestCancel(ctx, a.ID, justification, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	at := now.Add(time.Minute)
+	ev := f.claim(t, at)
+	if ev.Event == nil {
+		t.Fatalf("Seeding error: claimed note %s, want the cancellation", ev.NFe.ID)
+	}
+
+	if err := f.st.Retry(ctx, flying.NFe.ID, at); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	other, _ := newClientAccount(t, f.db, "11444777000161")
+	if err := f.st.PutEmitter(ctx, other, emitter(), 1, 1, now); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	theirs, _, err := f.st.Create(ctx, other.ID, "pedido-1", "", noteInput("VENDA"), 1000, at)
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	c := f.claim(t, at.Add(time.Second))
+	if c.NFe.ID != theirs.ID {
+		t.Errorf("claimed note %s event %v, want the other account's %s", c.NFe.ID, c.Event != nil, theirs.ID)
+	}
+	if got, ok, err := f.st.Claim(ctx, at.Add(time.Second), lease); err != nil || ok {
+		t.Errorf("claim with the event in lease: got %s event %v ok %v, %v; want nothing", got.NFe.ID, got.Event != nil, ok, err)
+	}
+
+	done := emit.EventUpdate{Status: emit.EventRegistered, CStat: "135", Message: "Evento registrado e vinculado a NF-e", ClaimSeq: ev.Event.ClaimSeq}
+	if err := f.st.RecordEvent(ctx, ev.Event.ID, done, at.Add(time.Second)); err != nil {
+		t.Fatalf("record event: %v", err)
+	}
+	if got := f.claim(t, at.Add(2*time.Second)); got.NFe.ID != flying.NFe.ID || got.Event != nil {
+		t.Errorf("after the event: claimed note %s event %v, want %s", got.NFe.ID, got.Event != nil, flying.NFe.ID)
+	}
+}
+
 // TestEventWaitingForNote: while a note of the account is in flight, and
 // not stuck, the cancellation waits for it, and says so when it is read.
 // The message is not stored.
