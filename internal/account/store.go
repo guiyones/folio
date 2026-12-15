@@ -145,22 +145,13 @@ func (s *Store) SetPaused(ctx context.Context, id uuid.UUID, paused bool) error 
 	return db.MustAffect(res, ErrNotFound)
 }
 
-// SetScanEnabled turns the scan of the account on or off. An account with
-// the scan off is never queried at SEFAZ, but can still issue notes.
-func (s *Store) SetScanEnabled(ctx context.Context, id uuid.UUID, on bool) error {
-	return setScanEnabled(ctx, s.db, id, on)
-}
-
-// SetScanEnabledTx is SetScanEnabled inside tx, for a caller that writes
-// the flag together with something else.
+// SetScanEnabledTx turns the scan of the account on or off inside tx, for
+// a caller that writes the flag together with something else. An account
+// with the scan off is never queried at SEFAZ, but can still issue notes.
 func SetScanEnabledTx(ctx context.Context, tx *sqlx.Tx, id uuid.UUID, on bool) error {
-	return setScanEnabled(ctx, tx, id, on)
-}
-
-func setScanEnabled(ctx context.Context, ex sqlx.ExecerContext, id uuid.UUID, on bool) error {
 	const q = `UPDATE accounts SET scan_enabled = $2 WHERE id = $1`
 
-	res, err := ex.ExecContext(ctx, q, id.String(), on)
+	res, err := tx.ExecContext(ctx, q, id.String(), on)
 	if err != nil {
 		return fmt.Errorf("setting scan_enabled: %w", mapErr(err))
 	}

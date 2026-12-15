@@ -680,7 +680,7 @@ func TestScanDisabled409(t *testing.T) {
 	a := setup(t)
 	tn := a.tenant("cadim", cnpj)
 	a.upload(tn.account, t0.AddDate(1, 0, 0))
-	if err := a.accounts.SetScanEnabled(context.Background(), tn.account.ID, false); err != nil {
+	if _, err := a.db.Exec(`UPDATE accounts SET scan_enabled = false WHERE id = $1`, tn.account.ID.String()); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 
@@ -701,7 +701,7 @@ func TestManualCienciaScanDisabled409(t *testing.T) {
 	}
 	tn.account.AutoCiencia = false
 	n := a.addNote(tn.account, key[:43]+"6", 1, false)
-	if err := a.accounts.SetScanEnabled(context.Background(), tn.account.ID, false); err != nil {
+	if _, err := a.db.Exec(`UPDATE accounts SET scan_enabled = false WHERE id = $1`, tn.account.ID.String()); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 

@@ -218,7 +218,7 @@ func TestAdminNfeRetryEvent(t *testing.T) {
 	st := emit.NewStore(conn)
 	putCert(t, conn, acc)
 	now := time.Now().UTC().Add(-time.Hour)
-	if _, _, err := st.Create(ctx, uuid.MustParse(acc), "pedido-1", "", n, 4825, now); err != nil {
+	if _, err := st.Queue(ctx, uuid.MustParse(acc), "pedido-1", "", n, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	c, ok, err := st.Claim(ctx, now, emit.Lease)
@@ -284,7 +284,7 @@ func TestAdminNfeRetry(t *testing.T) {
 	st := emit.NewStore(conn)
 	putCert(t, conn, acc)
 	now := time.Now().UTC()
-	if _, _, err := st.Create(ctx, accID, "pedido-1", "", n, 4825, now); err != nil {
+	if _, err := st.Queue(ctx, accID, "pedido-1", "", n, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	c, ok, err := st.Claim(ctx, now, emit.Lease)
@@ -362,7 +362,7 @@ func TestAdminEmitenteNumbering(t *testing.T) {
 	st := emit.NewStore(conn)
 	putCert(t, conn, acc)
 	now := time.Now().UTC()
-	if _, _, err := st.Create(ctx, uuid.MustParse(acc), "pedido-1", "", n, 4825, now); err != nil {
+	if _, err := st.Queue(ctx, uuid.MustParse(acc), "pedido-1", "", n, now); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	c, ok, err := st.Claim(ctx, now, emit.Lease)

@@ -346,7 +346,7 @@ func TestClaimIgnoresPaused(t *testing.T) {
 	if err := accounts.SetPaused(ctx, f.acc.ID, true); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
-	if err := accounts.SetScanEnabled(ctx, f.acc.ID, false); err != nil {
+	if _, err := f.db.ExecContext(ctx, `UPDATE accounts SET scan_enabled = false WHERE id = $1`, f.acc.ID.String()); err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
 	n := f.create(t, "pedido-1", now)

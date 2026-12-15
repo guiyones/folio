@@ -156,7 +156,8 @@ type Result struct {
 // it until the note got stuck. It returns ErrNoEmitter for an account with
 // no emitter, a BlockedError for one whose emission stopped,
 // ErrNoCertificate for one without a certificate in date, the dfe.Problems
-// of a note SEFAZ would refuse, and ErrIdemConflict as Create does. The
+// of a note SEFAZ would refuse, and ErrIdemConflict for the same key with
+// another note or reference. The
 // notes already in the queue of a blocked account stay there.
 func (s *Store) Queue(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, now time.Time) (NFe, error) {
 	body, hash, err := encodeNote(n, reference)
@@ -226,21 +227,6 @@ func encodeNote(n dfe.NoteInput, reference string) (body, hash []byte, err error
 	}
 	sum := sha256.Sum256(append(bytes.Clone(body), reference...))
 	return body, sum[:], nil
-}
-
-// Create queues a note for the account under idemKey. The same key with the
-// same note and reference returns the stored note with created false; with
-// anything different it returns ErrIdemConflict.
-func (s *Store) Create(ctx context.Context, accountID uuid.UUID, idemKey, reference string, n dfe.NoteInput, totalCents int64, now time.Time) (NFe, bool, error) {
-	body, hash, err := encodeNote(n, reference)
-	if err != nil {
-		return NFe{}, false, fmt.Errorf("create: %w", err)
-	}
-	nfe, created, err := s.create(ctx, accountID, idemKey, reference, body, hash, totalCents, now)
-	if err != nil {
-		return NFe{}, false, fmt.Errorf("create: %w", err)
-	}
-	return nfe, created, nil
 }
 
 // create inserts the encoded note, or finds the one already under idemKey.
