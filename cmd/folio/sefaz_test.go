@@ -107,6 +107,11 @@ func TestSefazCadastroWritesEmitente(t *testing.T) {
 			t.Errorf("file = %s, want it to contain %q", data, want)
 		}
 	}
+	// SEFAZ does not say the CRT, and admin emitente refuses 0.
+	const warn = `emitente.json gravado com "crt": 0; preencha "crt" (1 Simples Nacional ou 4 MEI) antes de folio admin emitente`
+	if !strings.Contains(out.String(), warn) {
+		t.Errorf("out = %q, want it to contain %q", out.String(), warn)
+	}
 	info, err := os.Stat(file)
 	if err != nil {
 		t.Fatal(err)

@@ -181,7 +181,13 @@ func cadastro(ctx context.Context, client *dfe.Client, cnpj, emitFile, uf string
 	case 0:
 		return fmt.Errorf("nenhuma IE habilitada; %s não foi gravado", filepath.Base(emitFile))
 	case 1:
-		return writeEmitter(emitFile, emitterFrom(enabled[0], uf))
+		if err := writeEmitter(emitFile, emitterFrom(enabled[0], uf)); err != nil {
+			return err
+		}
+		// SEFAZ does not say the CRT, and admin emitente refuses 0.
+		fmt.Fprintf(out, "%s gravado com \"crt\": 0; preencha \"crt\" (1 Simples Nacional ou 4 MEI) antes de folio admin emitente\n",
+			filepath.Base(emitFile))
+		return nil
 	default:
 		ies := make([]string, len(enabled))
 		for i, c := range enabled {
