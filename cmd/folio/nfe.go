@@ -16,18 +16,6 @@ import (
 	"github.com/guiyones/folio/internal/danfe"
 )
 
-// Replaced by the tests so the wait between lot lookups does not sleep.
-var waitFn = func(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
 const (
 	nfeUsage = "uso: folio nfe <montar|emitir> --pfx arquivo.pfx --emitente emitente.json --nota nota.json --serie 1 --numero N [--amb 2] [--out out]\n" +
 		"     folio nfe emitir --pfx arquivo.pfx --xml out/<chave>-assinada.xml\n" +
@@ -45,7 +33,7 @@ const (
 // nfe builds, signs and, for emitir, authorizes a note, asks SEFAZ about
 // one already signed (consultar) or draws the DANFE of an authorized one
 // (pdf).
-func nfe(ctx context.Context, args []string, out io.Writer) error {
+func nfe(ctx context.Context, sf sefazDeps, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprintln(out, nfeUsage)
 		if len(args) == 0 {
@@ -55,9 +43,9 @@ func nfe(ctx context.Context, args []string, out io.Writer) error {
 	}
 	switch args[0] {
 	case "montar", "emitir":
-		return issue(ctx, args[0], args[1:], out)
+		return issue(ctx, sf, args[0], args[1:], out)
 	case "consultar":
-		return consultar(ctx, args[1:], out)
+		return consultar(ctx, sf, args[1:], out)
 	case "pdf":
 		return danfePDF(args[1:], out)
 	}
@@ -67,7 +55,7 @@ func nfe(ctx context.Context, args []string, out io.Writer) error {
 // issue is montar and emitir: both build and sign the note and keep the
 // signed XML; emitir then sends it. emitir --xml sends again a note already
 // signed, with the same key, instead of building another.
-func issue(ctx context.Context, sub string, args []string, out io.Writer) error {
+func issue(ctx context.Context, sf sefazDeps, sub string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("nfe "+sub, flag.ContinueOnError)
 	flags.SetOutput(out)
 	pfxPath := flags.String("pfx", "", "arquivo .pfx do certificado A1 (obrigatório)")
@@ -101,7 +89,7 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 			flags.Usage()
 			return errors.New("--pfx é obrigatório")
 		}
-		return resend(ctx, *pfxPath, *xmlPath, out)
+		return resend(ctx, sf, *pfxPath, *xmlPath, out)
 	}
 	if *pfxPath == "" || *notePath == "" || *numero <= 0 {
 		flags.Usage()
@@ -166,17 +154,17 @@ func issue(ctx context.Context, sub string, args []string, out io.Writer) error 
 		return nil
 	}
 
-	client, err := keyClient(cert, *amb, built.Key)
+	client, err := sf.keyClient(cert, *amb, built.Key)
 	if err != nil {
 		return err
 	}
-	return send(ctx, client, signed, built.Key, *pfxPath, name, out)
+	return send(ctx, sf, client, signed, built.Key, *pfxPath, name, out)
 }
 
 // resend sends again the note signed in signedName, kept by montar or
 // emitir, without building another: same key, same cNF. The environment is
 // the note's tpAmb and the authorizer the one of the UF in its key.
-func resend(ctx context.Context, pfxPath, signedName string, out io.Writer) error {
+func resend(ctx context.Context, sf sefazDeps, pfxPath, signedName string, out io.Writer) error {
 	signed, err := os.ReadFile(signedName)
 	if err != nil {
 		return fmt.Errorf("lendo %s: %w", filepath.Base(signedName), err)
@@ -200,12 +188,12 @@ func resend(ctx context.Context, pfxPath, signedName string, out io.Writer) erro
 		return fmt.Errorf("a nota é de %s, mas o certificado é de %s", cnpj, cert.CNPJ)
 	}
 
-	client, err := keyClient(cert, int(env), key)
+	client, err := sf.keyClient(cert, int(env), key)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "chave %s\n", key)
-	return send(ctx, client, signed, key, pfxPath, signedName, out)
+	return send(ctx, sf, client, signed, key, pfxPath, signedName, out)
 }
 
 // checkExpiry refuses a certificate past its validity: SEFAZ would refuse
@@ -217,42 +205,13 @@ func checkExpiry(cert *dfe.Certificate) error {
 	return nil
 }
 
-// sefazClient is the client for the authorizer of the IBGE code uf in the
-// environment amb, and that authorizer.
-func sefazClient(cert *dfe.Certificate, amb, uf int) (*dfe.Client, dfe.Authorizer, error) {
-	a, err := authorizerFor(uf, dfe.Env(amb))
-	if err != nil {
-		return nil, dfe.Authorizer{}, fmt.Errorf("autorizador: uf[%d]: %w", uf, err)
-	}
-	roots, err := sefazRootsFn()
-	if err != nil {
-		return nil, dfe.Authorizer{}, fmt.Errorf("raízes da SEFAZ: %w", err)
-	}
-	client, err := dfe.NewClient(cert, dfe.Env(amb), dfe.WithRootCAs(roots), dfe.WithAuthorizer(a))
-	if err != nil {
-		return nil, dfe.Authorizer{}, fmt.Errorf("cliente da SEFAZ: %w", err)
-	}
-	return client, a, nil
-}
-
-// keyClient is sefazClient for the authorizer of the emitter's UF, the cUF
-// of key.
-func keyClient(cert *dfe.Certificate, amb int, key string) (*dfe.Client, error) {
-	uf, err := dfe.KeyUF(key)
-	if err != nil {
-		return nil, err
-	}
-	client, _, err := sefazClient(cert, amb, uf)
-	return client, err
-}
-
 // send authorizes the signed note and, while the lot is pending, asks for
 // its result up to pendingTries times. pfxPath and signedName go in the
 // commands the messages suggest.
-func send(ctx context.Context, client *dfe.Client, signed []byte, key, pfxPath, signedName string, out io.Writer) error {
+func send(ctx context.Context, sf sefazDeps, client *dfe.Client, signed []byte, key, pfxPath, signedName string, out io.Writer) error {
 	r, err := client.Autorizar(ctx, signed)
 	for i := 0; err == nil && r.Outcome == dfe.OutcomePending && i < pendingTries; i++ {
-		if err = waitFn(ctx, pendingWait); err != nil {
+		if err = sf.wait(ctx, pendingWait); err != nil {
 			break
 		}
 		r, err = client.RetAutorizacao(ctx, signed, r.Recibo)
@@ -375,7 +334,7 @@ func numberUsed(key, pfxPath, signedName string, out io.Writer) error {
 // consultar asks SEFAZ about a signed note kept by montar or emitir and, if
 // it is authorized, writes its -proc.xml beside it. The environment is the
 // note's tpAmb.
-func consultar(ctx context.Context, args []string, out io.Writer) error {
+func consultar(ctx context.Context, sf sefazDeps, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("nfe consultar", flag.ContinueOnError)
 	flags.SetOutput(out)
 	pfxPath := flags.String("pfx", "", "arquivo .pfx do certificado A1 (obrigatório)")
@@ -407,7 +366,7 @@ func consultar(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	client, err := keyClient(cert, int(env), key)
+	client, err := sf.keyClient(cert, int(env), key)
 	if err != nil {
 		return err
 	}

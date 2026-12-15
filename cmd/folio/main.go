@@ -41,9 +41,9 @@ func main() {
 	case "consulta":
 		err = consulta(ctx, os.Args[2:], os.Stdout)
 	case "sefaz":
-		err = sefaz(ctx, os.Args[2:], os.Stdout)
+		err = sefaz(ctx, liveSefaz(), os.Args[2:], os.Stdout)
 	case "nfe":
-		err = nfe(ctx, os.Args[2:], os.Stdout)
+		err = nfe(ctx, liveSefaz(), os.Args[2:], os.Stdout)
 	case "-h", "--help", "help":
 		fmt.Fprint(os.Stdout, usage)
 		return

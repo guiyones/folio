@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -106,19 +107,10 @@ func serve(ctx context.Context, args []string) error {
 			Store:    emits,
 			Accounts: accounts,
 			Box:      box,
-			Dial: func(cert *dfe.Certificate, env dfe.Env, uf int) (emit.SEFAZ, error) {
-				// dfe.DefaultTimeout (30 s) bounds each call, and the worker
-				// makes at most two per claim (a cancellation answered as
-				// duplicate is followed by a consulta): inside emit.Lease.
-				c, _, err := sefazClient(cert, int(env), uf)
-				if err != nil {
-					return nil, err
-				}
-				return c, nil
-			},
-			RespTec: respTec,
-			Now:     func() time.Time { return time.Now().UTC() },
-			Log:     log.With("part", "emit"),
+			Dial:     emitDial(roots),
+			RespTec:  respTec,
+			Now:      func() time.Time { return time.Now().UTC() },
+			Log:      log.With("part", "emit"),
 		}
 		loops.Go(func() { worker.Loop(ctx, emit.Tick) })
 	}
@@ -158,4 +150,23 @@ func serve(ctx context.Context, args []string) error {
 		return fmt.Errorf("stopping the api: %w", err)
 	}
 	return nil
+}
+
+// emitDial is the worker's Dial: the client for the authorizer of the UF,
+// trusting roots, read once when serve starts.
+func emitDial(roots *x509.CertPool) emit.Dialer {
+	sf := sefazDeps{
+		roots:      func() (*x509.CertPool, error) { return roots, nil },
+		authorizer: dfe.AuthorizerFor,
+	}
+	return func(cert *dfe.Certificate, env dfe.Env, uf int) (emit.SEFAZ, error) {
+		// dfe.DefaultTimeout (30 s) bounds each call, and the worker makes
+		// at most two per claim (a cancellation answered as duplicate is
+		// followed by a consulta): inside emit.Lease.
+		c, _, err := sf.client(cert, int(env), uf)
+		if err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
 }

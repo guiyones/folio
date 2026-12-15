@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/guiyones/folio/dfe"
+	"github.com/guiyones/folio/dfe/dfetest"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 )
 
@@ -64,5 +68,22 @@ func TestServeNeedsRespTec(t *testing.T) {
 	err = serve(context.Background(), []string{"--no-emit", "--no-scan"})
 	if err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Errorf("serve --no-emit = %v, want address already in use", err)
+	}
+}
+
+// The worker dials SEFAZ for every note it sends; the roots are the ones
+// serve read when it started, not read again from FOLIO_SEFAZ_CA at each
+// dial.
+func TestEmitDialKeepsTheRoots(t *testing.T) {
+	pfx, pass := dfetest.NewCert(t, testCNPJ, time.Now().AddDate(1, 0, 0))
+	cert, err := dfe.LoadPFX(pfx, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := emitDial(x509.NewCertPool())
+
+	t.Setenv("FOLIO_SEFAZ_CA", filepath.Join(t.TempDir(), "gone.pem"))
+	if _, err := dial(cert, dfe.Homologation, 41); err != nil {
+		t.Errorf("dial after FOLIO_SEFAZ_CA changed = %v", err)
 	}
 }

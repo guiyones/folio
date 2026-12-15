@@ -33,27 +33,26 @@ const cadNotFoundXML = `<nfeResultMsg xmlns="http://www.portalfiscal.inf.br/nfe/
 	`<retConsCad xmlns="http://www.portalfiscal.inf.br/nfe" versao="2.00"><infCons><verAplic>PR</verAplic><cStat>259</cStat>` +
 	`<xMotivo>CNPJ da consulta nao cadastrado como contribuinte na UF</xMotivo><UF>PR</UF></infCons></retConsCad></nfeResultMsg>`
 
-// fakeSefaz points the sefaz mode at a fake SEFAZ answering body, writes a
-// certificate and returns its path. These tests must not run in parallel,
-// because they replace package variables.
-func fakeSefaz(t *testing.T, body string) string {
+// fakeSefaz returns a fake SEFAZ answering body for the sefaz mode, writes
+// a certificate and returns its path.
+func fakeSefaz(t *testing.T, body string) (sefazDeps, string) {
 	t.Helper()
 
 	srv := dfetest.NewServer(t, func(string, []byte) (int, []byte) {
 		return 200, dfetest.Envelope(body)
 	})
 
-	oldFor, oldRoots := authorizerFor, sefazRootsFn
-	t.Cleanup(func() { authorizerFor, sefazRootsFn = oldFor, oldRoots })
-	authorizerFor = func(uf int, env dfe.Env) (dfe.Authorizer, error) {
-		a, err := dfe.AuthorizerFor(uf, env)
-		if err != nil {
-			return dfe.Authorizer{}, err
-		}
-		a.StatusServico, a.ConsultaCadastro = srv.URL, srv.URL
-		return a, nil
+	sf := sefazDeps{
+		roots: func() (*x509.CertPool, error) { return srv.Roots, nil },
+		authorizer: func(uf int, env dfe.Env) (dfe.Authorizer, error) {
+			a, err := dfe.AuthorizerFor(uf, env)
+			if err != nil {
+				return dfe.Authorizer{}, err
+			}
+			a.StatusServico, a.ConsultaCadastro = srv.URL, srv.URL
+			return a, nil
+		},
 	}
-	sefazRootsFn = func() (*x509.CertPool, error) { return srv.Roots, nil }
 
 	pfx, pass := dfetest.NewCert(t, testCNPJ, time.Now().AddDate(1, 0, 0))
 	t.Setenv("FOLIO_PFX_PASSWORD", pass)
@@ -61,14 +60,14 @@ func fakeSefaz(t *testing.T, body string) string {
 	if err := os.WriteFile(path, pfx, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return path
+	return sf, path
 }
 
 func TestSefazStatusPrints(t *testing.T) {
-	pfx := fakeSefaz(t, statusXML)
+	sf, pfx := fakeSefaz(t, statusXML)
 
 	var out bytes.Buffer
-	if err := sefaz(context.Background(), []string{"status", "--pfx", pfx}, &out); err != nil {
+	if err := sefaz(context.Background(), sf, []string{"status", "--pfx", pfx}, &out); err != nil {
 		t.Fatalf("sefaz status: %v", err)
 	}
 	if !strings.Contains(out.String(), "cStat 107: Servico em Operacao") {
@@ -77,10 +76,10 @@ func TestSefazStatusPrints(t *testing.T) {
 }
 
 func TestSefazCadastroPrintsIE(t *testing.T) {
-	pfx := fakeSefaz(t, cadFoundXML)
+	sf, pfx := fakeSefaz(t, cadFoundXML)
 
 	var out bytes.Buffer
-	if err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx}, &out); err != nil {
+	if err := sefaz(context.Background(), sf, []string{"cadastro", "--pfx", pfx}, &out); err != nil {
 		t.Fatalf("sefaz cadastro: %v", err)
 	}
 	for _, want := range []string{"IE 1234567890", "situação: habilitado", "EMPRESA TESTE LTDA"} {
@@ -91,11 +90,11 @@ func TestSefazCadastroPrintsIE(t *testing.T) {
 }
 
 func TestSefazCadastroWritesEmitente(t *testing.T) {
-	pfx := fakeSefaz(t, cadFoundXML)
+	sf, pfx := fakeSefaz(t, cadFoundXML)
 	file := filepath.Join(t.TempDir(), "emitente.json")
 
 	var out bytes.Buffer
-	if err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out); err != nil {
+	if err := sefaz(context.Background(), sf, []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out); err != nil {
 		t.Fatalf("sefaz cadastro: %v", err)
 	}
 
@@ -117,7 +116,7 @@ func TestSefazCadastroWritesEmitente(t *testing.T) {
 	}
 
 	// A second run must not overwrite what the owner may have filled in.
-	err = sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out)
+	err = sefaz(context.Background(), sf, []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out)
 	if err == nil || !strings.Contains(err.Error(), "já existe") {
 		t.Errorf("second run err = %v, want a message saying the file exists", err)
 	}
@@ -135,7 +134,7 @@ func TestSefazCadastroNotFound(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pfx := fakeSefaz(t, cadNotFoundXML)
+			sf, pfx := fakeSefaz(t, cadNotFoundXML)
 			file := filepath.Join(t.TempDir(), "emitente.json")
 			args := []string{"cadastro", "--pfx", pfx}
 			if tt.emitente {
@@ -143,7 +142,7 @@ func TestSefazCadastroNotFound(t *testing.T) {
 			}
 
 			var out bytes.Buffer
-			err := sefaz(context.Background(), args, &out)
+			err := sefaz(context.Background(), sf, args, &out)
 			if err == nil || err.Error() != tt.wantErr {
 				t.Errorf("err = %v, want %q", err, tt.wantErr)
 			}
@@ -158,12 +157,12 @@ func TestSefazCadastroNotFound(t *testing.T) {
 }
 
 func TestSefazStatusNotOperating(t *testing.T) {
-	pfx := fakeSefaz(t, strings.Replace(strings.Replace(statusXML,
+	sf, pfx := fakeSefaz(t, strings.Replace(strings.Replace(statusXML,
 		"<cStat>107</cStat>", "<cStat>108</cStat>", 1),
 		"Servico em Operacao", "Servico Paralisado Momentaneamente", 1))
 
 	var out bytes.Buffer
-	err := sefaz(context.Background(), []string{"status", "--pfx", pfx}, &out)
+	err := sefaz(context.Background(), sf, []string{"status", "--pfx", pfx}, &out)
 	if want := "a SEFAZ não está em operação (esperado 107)"; err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
 	}
@@ -174,7 +173,7 @@ func TestSefazStatusNotOperating(t *testing.T) {
 
 func TestSefazNoPfx(t *testing.T) {
 	var out bytes.Buffer
-	err := sefaz(context.Background(), []string{"status"}, &out)
+	err := sefaz(context.Background(), liveSefaz(), []string{"status"}, &out)
 	if err == nil || !strings.Contains(err.Error(), "--pfx é obrigatório") {
 		t.Errorf("err = %v", err)
 	}
@@ -221,11 +220,11 @@ func TestSefazCadastroEmitenteNeedsOneEnabledIE(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pfx := fakeSefaz(t, tt.body)
+			sf, pfx := fakeSefaz(t, tt.body)
 			file := filepath.Join(t.TempDir(), "emitente.json")
 
 			var out bytes.Buffer
-			err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out)
+			err := sefaz(context.Background(), sf, []string{"cadastro", "--pfx", pfx, "--emitente", file}, &out)
 			if !strings.Contains(out.String(), "IE 1111111111") {
 				t.Errorf("out = %q, want the registrations printed", out.String())
 			}
@@ -258,11 +257,11 @@ func TestSefazCadastroOtherCNPJ(t *testing.T) {
 	const other = "99888777000166"
 
 	t.Run("emitente-refused", func(t *testing.T) {
-		pfx := fakeSefaz(t, cadFoundXML)
+		sf, pfx := fakeSefaz(t, cadFoundXML)
 		file := filepath.Join(t.TempDir(), "emitente.json")
 
 		var out bytes.Buffer
-		err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--cnpj", other, "--emitente", file}, &out)
+		err := sefaz(context.Background(), sf, []string{"cadastro", "--pfx", pfx, "--cnpj", other, "--emitente", file}, &out)
 		want := "--emitente só grava o emitente do próprio certificado (" + testCNPJ + "), não de " + other
 		if err == nil || err.Error() != want {
 			t.Errorf("err = %v, want %q", err, want)
@@ -273,10 +272,10 @@ func TestSefazCadastroOtherCNPJ(t *testing.T) {
 	})
 
 	t.Run("query-allowed", func(t *testing.T) {
-		pfx := fakeSefaz(t, cadFoundXML)
+		sf, pfx := fakeSefaz(t, cadFoundXML)
 
 		var out bytes.Buffer
-		if err := sefaz(context.Background(), []string{"cadastro", "--pfx", pfx, "--cnpj", other}, &out); err != nil {
+		if err := sefaz(context.Background(), sf, []string{"cadastro", "--pfx", pfx, "--cnpj", other}, &out); err != nil {
 			t.Fatalf("sefaz cadastro: %v", err)
 		}
 		if !strings.Contains(out.String(), "IE 1234567890") {
@@ -316,13 +315,13 @@ func TestSefazErrorsHaveContext(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pfx := fakeSefaz(t, tt.body)
+			sf, pfx := fakeSefaz(t, tt.body)
 			if tt.pass != "" {
 				t.Setenv("FOLIO_PFX_PASSWORD", tt.pass)
 			}
 
 			var out bytes.Buffer
-			err := sefaz(context.Background(), tt.args(pfx), &out)
+			err := sefaz(context.Background(), sf, tt.args(pfx), &out)
 			if want := tt.want(pfx); err == nil || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("err = %v, want it to start with %q", err, want)
 			}
