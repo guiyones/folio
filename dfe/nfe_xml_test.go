@@ -255,6 +255,41 @@ func TestBuildRejectsInvalid(t *testing.T) {
 	wantProblem(t, p, "CSOSN 101")
 }
 
+// What Build refuses about who issues the note, and not about the note,
+// comes as an EmitterError; the problems of the note and folio's own
+// failures do not.
+func TestBuildTellsEmitterFromNote(t *testing.T) {
+	emitter := map[string]func(is *dfe.Issue){
+		"série":          func(is *dfe.Issue) { is.Serie = 890 },
+		"emitente":       func(is *dfe.Issue) { is.Emitter.CRT = 3 },
+		"resp. técnico":  func(is *dfe.Issue) { is.RespTec.Email = "" },
+		"resp. técnico2": func(is *dfe.Issue) { is.RespTec.CNPJ = "11222333000182" },
+	}
+	for name, change := range emitter {
+		is := exampleIssue(t, dfe.Homologation)
+		change(&is)
+		_, err := dfe.Build(is)
+		var ee *dfe.EmitterError
+		if !errors.As(err, &ee) {
+			t.Errorf("%s: err = %v, want EmitterError", name, err)
+		}
+	}
+
+	others := map[string]func(is *dfe.Issue){
+		"nota":     func(is *dfe.Issue) { is.Note.Items[0].CSOSN = "101" },
+		"ambiente": func(is *dfe.Issue) { is.Env = 3 },
+	}
+	for name, change := range others {
+		is := exampleIssue(t, dfe.Homologation)
+		change(&is)
+		_, err := dfe.Build(is)
+		var ee *dfe.EmitterError
+		if err == nil || errors.As(err, &ee) {
+			t.Errorf("%s: err = %v, want an error that is not EmitterError", name, err)
+		}
+	}
+}
+
 func TestBuildRejectsIncompleteRespTec(t *testing.T) {
 	is := exampleIssue(t, dfe.Homologation)
 	is.RespTec = dfe.RespTec{Contact: "Fulano de Tal", Phone: "41999990000"}

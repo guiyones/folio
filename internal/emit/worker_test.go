@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -368,23 +369,26 @@ func TestWorkerRejectedFreesNumber(t *testing.T) {
 	}
 }
 
-// A note that dfe.Build refuses before it was ever signed is rejeitada with
-// the reason and does not spend its number: no SEFAZ call, and the next
-// note takes the same number.
+// A note that dfe.Build refuses for its own problems, before it was ever
+// signed, is rejeitada with them and does not spend its number: no SEFAZ
+// call, and the next note takes the same number.
 func TestWorkerBuildRefusedRejects(t *testing.T) {
 	t.Parallel()
 	w := setupWorker(t, step{method: "Autorizar", res: authorized()})
-	// A série the admin no longer accepts, stored before it refused it.
-	if _, err := w.db.Exec(`UPDATE emitters SET serie = 890 WHERE account_id = $1`, w.acc.ID.String()); err != nil {
+	var n dfe.NoteInput
+	readJSON(t, "../../docs/exemplos/nota.json", &n)
+	n.Items[0].CSOSN = "101" // Create skips the checks of Queue
+	first, _, err := w.st.Create(context.Background(), w.acc.ID, "pedido-1", "", n, 4825, w.now)
+	if err != nil {
 		t.Fatalf("Seeding error: %s", err)
 	}
-	first := w.queue(t, "pedido-1")
 
 	w.run(t)
 	rej := w.get(t, first.ID)
-	const want = "erro ao montar a nota: série 890 inválida: use de 0 a 889 (890 a 999 é reservada)"
-	if rej.Status != emit.StatusRejected || rej.LastMessage != want || rej.LastCStat != "" || rej.Stuck || rej.SignedXML != nil {
-		t.Fatalf("note = %s %q cstat %q stuck %v, want rejeitada with %q", rej.Status, rej.LastMessage, rej.LastCStat, rej.Stuck, want)
+	const prefix = "erro ao montar a nota: item 1: CSOSN 101"
+	if rej.Status != emit.StatusRejected || !strings.HasPrefix(rej.LastMessage, prefix) || rej.LastCStat != "" ||
+		rej.Stuck || rej.SignedXML != nil {
+		t.Fatalf("note = %s %q cstat %q stuck %v, want rejeitada with %q...", rej.Status, rej.LastMessage, rej.LastCStat, rej.Stuck, prefix)
 	}
 	if m := w.sefaz.methods(); len(m) != 0 {
 		t.Errorf("sefaz calls = %v, want none", m)
@@ -393,14 +397,81 @@ func TestWorkerBuildRefusedRejects(t *testing.T) {
 		t.Errorf("emitter next %d blocked %q, want 7 and not blocked", e.NextNumber, e.BlockedReason)
 	}
 
-	if _, err := w.db.Exec(`UPDATE emitters SET serie = 1 WHERE account_id = $1`, w.acc.ID.String()); err != nil {
-		t.Fatalf("Seeding error: %s", err)
-	}
 	second := w.queue(t, "pedido-2")
 	w.run(t)
 	got := wantAuthorized(t, w, second.ID)
 	if got.Numero == nil || *got.Numero != 7 {
 		t.Errorf("second numero = %v, want 7", got.Numero)
+	}
+}
+
+// What dfe.Build refuses about the emitter (here a série stored before the
+// admin refused it) blocks the account, like a 539: the note goes back to
+// the queue without its number, and nothing reaches SEFAZ.
+func TestWorkerBuildEmitterBlocks(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t, step{method: "Autorizar", res: authorized()})
+	var logs bytes.Buffer
+	w.worker.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	if _, err := w.db.Exec(`UPDATE emitters SET serie = 890 WHERE account_id = $1`, w.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	n := w.queue(t, "pedido-1")
+
+	w.run(t)
+	const reason = "emitente inválido: série 890 inválida: use de 0 a 889 (890 a 999 é reservada)"
+	if e := w.emitter(t); e.BlockedReason != reason || e.NextNumber != 7 {
+		t.Errorf("emitter = %q next %d, want %q and 7", e.BlockedReason, e.NextNumber, reason)
+	}
+	back := w.get(t, n.ID)
+	if back.Status != emit.StatusQueued || back.Numero != nil || back.Attempts != 0 || back.LastMessage != reason {
+		t.Errorf("note = %s numero %v attempts %d %q, want na_fila without number and the reason", back.Status, back.Numero, back.Attempts, back.LastMessage)
+	}
+	if m := w.sefaz.methods(); len(m) != 0 {
+		t.Errorf("sefaz calls = %v, want none", m)
+	}
+	want := `level=ERROR msg="account emission blocked"`
+	if !bytes.Contains(logs.Bytes(), []byte(want)) || !bytes.Contains(logs.Bytes(), []byte(reason)) {
+		t.Errorf("log without %s and %s:\n%s", want, reason, &logs)
+	}
+
+	if _, err := w.db.Exec(`UPDATE emitters SET serie = 1, blocked_reason = '' WHERE account_id = $1`, w.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	w.runDue(t, n.ID)
+	if got := wantAuthorized(t, w, n.ID); got.Numero == nil || *got.Numero != 7 {
+		t.Errorf("numero = %v, want 7", got.Numero)
+	}
+}
+
+// Anything else dfe.Build refuses is folio's own failure: the note stays
+// as it was, with the fixed message, and tries again after the wait.
+func TestWorkerBuildInternalKeepsNote(t *testing.T) {
+	t.Parallel()
+	w := setupWorker(t)
+	// A UF dfe does not know, in the emitter and in the note alike, so
+	// only Build finds it.
+	if _, err := w.db.Exec(`UPDATE emitters SET data = jsonb_set(data, '{address,uf}', '"XX"') WHERE account_id = $1`,
+		w.acc.ID.String()); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	var n dfe.NoteInput
+	readJSON(t, "../../docs/exemplos/nota.json", &n)
+	n.Recipient.Address.UF = "XX"
+	note, _, err := w.st.Create(context.Background(), w.acc.ID, "pedido-1", "", n, 4825, w.now)
+	if err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+
+	w.run(t)
+	got := w.get(t, note.ID)
+	if got.Status != emit.StatusSending || got.LastMessage != "erro ao montar a nota" || got.Numero == nil ||
+		!got.NextTryAt.Equal(w.now.Add(time.Minute)) {
+		t.Errorf("note = %s %q numero %v next %v, want enviando, the fixed message, the number and +1min",
+			got.Status, got.LastMessage, got.Numero, got.NextTryAt)
+	}
+	if e := w.emitter(t); e.BlockedReason != "" {
+		t.Errorf("emitter blocked %q, want not blocked", e.BlockedReason)
 	}
 }
 

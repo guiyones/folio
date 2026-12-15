@@ -44,6 +44,10 @@ const (
 	msgTransport       = "falha de comunicação com a SEFAZ"
 )
 
+// msgBadEmitter starts the reason of the block of an account whose emitter
+// dfe.Build refuses, followed by what it refused.
+const msgBadEmitter = "emitente inválido: "
+
 // msgCancelNotSent starts the message of a cancellation that never left
 // for SEFAZ, followed by why: what dfe refused in the request.
 const msgCancelNotSent = "o folio não conseguiu montar o cancelamento: "
@@ -182,17 +186,27 @@ func (w *Worker) step(ctx context.Context, c Claimed, now time.Time, log *slog.L
 	signed := n.SignedXML
 	fresh := len(signed) == 0
 	if fresh {
-		var refused error
-		signed, refused, err = w.sign(c, a, cert)
+		signed, err = w.sign(c, a, cert)
+		var (
+			emitter  *dfe.EmitterError
+			problems dfe.Problems
+		)
 		switch {
+		case errors.As(err, &emitter):
+			// Every note of the account fails the same way: the account
+			// stops, as for a 539, until the emitter is fixed. Never
+			// signed, so the number is not used. RunOnce logs the block
+			// once it is recorded.
+			reason := msgBadEmitter + emitter.Error()
+			return Result{Message: reason, Numbering: Block, BlockReason: reason}, nil
+		case errors.As(err, &problems):
+			// Never signed, so never at SEFAZ: the number is not used,
+			// and the next note takes it. Building again fails the same way.
+			log.Error("note refused when building", "err", err)
+			return Result{Status: StatusRejected, Message: msgBuild + ": " + problems.Error()}, nil
 		case err != nil:
 			log.Error("building the note", "err", err)
 			return Result{Status: n.Status, Message: msgBuild}, nil
-		case refused != nil:
-			// Never signed, so never at SEFAZ: the number is not used,
-			// and the next note takes it. Building again fails the same way.
-			log.Error("note refused when building", "err", refused)
-			return Result{Status: StatusRejected, Message: msgBuild + ": " + refused.Error()}, nil
 		}
 	}
 
@@ -287,13 +301,14 @@ func (w *Worker) certificate(ctx context.Context, a account.Account, now time.Ti
 	return cert, "", nil
 }
 
-// sign builds the note with what the claim reserved and signs it. refused
-// is why dfe.Build refused the note, which building again does not change.
-// A key other than the reserved one is a bug, and the note is not sent.
-func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) (signed []byte, refused, err error) {
+// sign builds the note with what the claim reserved and signs it. What
+// dfe.Build refuses comes as it returns it: a *dfe.EmitterError for the
+// emitter, dfe.Problems for the note. A key other than the reserved one is
+// a bug, and the note is not sent.
+func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) ([]byte, error) {
 	n := c.NFe
 	if n.Serie == nil || n.Numero == nil || n.CNF == nil || n.IssuedAt == nil || n.Key == "" {
-		return nil, nil, fmt.Errorf("a nota não tem a reserva completa: série %v, número %v, cNF %v, emissão %v, chave %q",
+		return nil, fmt.Errorf("a nota não tem a reserva completa: série %v, número %v, cNF %v, emissão %v, chave %q",
 			n.Serie, n.Numero, n.CNF, n.IssuedAt, n.Key)
 	}
 
@@ -308,17 +323,17 @@ func (w *Worker) sign(c Claimed, a account.Account, cert *dfe.Certificate) (sign
 		RespTec: w.RespTec,
 	})
 	if err != nil {
-		return nil, err, nil
+		return nil, fmt.Errorf("build: %w", err)
 	}
 	if built.Key != n.Key {
-		return nil, nil, fmt.Errorf("a nota montada tem a chave %s, e a reservada é %s", built.Key, n.Key)
+		return nil, fmt.Errorf("a nota montada tem a chave %s, e a reservada é %s", built.Key, n.Key)
 	}
 
-	signed, err = dfe.SignNFe(built, cert)
+	signed, err := dfe.SignNFe(built, cert)
 	if err != nil {
-		return nil, nil, fmt.Errorf("sign: %w", err)
+		return nil, fmt.Errorf("sign: %w", err)
 	}
-	return signed, nil, nil
+	return signed, nil
 }
 
 // send calls NFeAutorizacao4. A failure to talk to SEFAZ, or an answer that

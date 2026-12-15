@@ -25,9 +25,31 @@ type Built struct {
 	Totals Totals
 }
 
+// EmitterError is what Build refuses about who issues the note, and not
+// about the note: the série, the emitter or the technical contact. Every
+// note of the emitter fails the same way until that is fixed. CheckSerie
+// and CheckRespTec return it too; Err is the reason, which Error shows
+// as it is.
+type EmitterError struct {
+	Err error
+}
+
+// Error returns the reason.
+func (e *EmitterError) Error() string {
+	return e.Err.Error()
+}
+
+// Unwrap returns the reason, so the Problems of the emitter are still found
+// by errors.As.
+func (e *EmitterError) Unwrap() error {
+	return e.Err
+}
+
 // Build validates is, computes its values and writes the <NFe> of layout
-// 4.00, without the signature. A note with problems returns them as a
-// Problems error. The XML carries the free text as cleanText leaves it.
+// 4.00, without the signature. A série, emitter or technical contact it
+// refuses comes as an EmitterError; the problems of the note itself, as
+// Problems. Any other error is a failure of the caller or of folio. The XML
+// carries the free text as cleanText leaves it.
 func Build(is Issue) (Built, error) {
 	if is.Env != Production && is.Env != Homologation {
 		return Built{}, fmt.Errorf("ambiente %d inválido", is.Env)
@@ -36,15 +58,18 @@ func Build(is Issue) (Built, error) {
 	if err := CheckSerie(is.Serie); err != nil {
 		return Built{}, err
 	}
-	if p := Validate(is.Note, is.Emitter); p != nil {
-		return Built{}, fmt.Errorf("nota com problemas: %w", p)
+	if p := ValidateEmitter(is.Emitter); p != nil {
+		return Built{}, &EmitterError{Err: p}
 	}
 	if err := checkRespTec(is.RespTec); err != nil {
 		return Built{}, err
 	}
+	if p := Validate(is.Note, is.Emitter); p != nil {
+		return Built{}, fmt.Errorf("nota com problemas: %w", p)
+	}
 	vals, tot, err := Compute(is.Note)
 	if err != nil {
-		return Built{}, fmt.Errorf("calculando a nota: %w", err)
+		return Built{}, fmt.Errorf("calculando a nota: %w", Problems{err.Error()})
 	}
 
 	e := is.Emitter
@@ -115,11 +140,11 @@ func SignNFe(b Built, cert *Certificate) ([]byte, error) {
 	return signed, nil
 }
 
-// CheckSerie refuses a série an NF-e cannot have: below 0, above 999, or
-// in 890 to 999, which is reserved.
+// CheckSerie refuses, with an EmitterError, a série an NF-e cannot have:
+// below 0, above 999, or in 890 to 999, which is reserved.
 func CheckSerie(serie int) error {
 	if serie < 0 || serie > 889 {
-		return fmt.Errorf("série %d inválida: use de 0 a 889 (890 a 999 é reservada)", serie)
+		return &EmitterError{Err: fmt.Errorf("série %d inválida: use de 0 a 889 (890 a 999 é reservada)", serie)}
 	}
 	return nil
 }
@@ -131,8 +156,9 @@ func CheckRespTec(r RespTec) error {
 	return checkRespTec(r.clean())
 }
 
-// checkRespTec refuses a technical contact with a field missing, naming the
-// fields, instead of writing empty tags that SEFAZ rejects.
+// checkRespTec refuses, with an EmitterError, a technical contact with a
+// field missing, naming the fields, instead of writing empty tags that
+// SEFAZ rejects, or with a field SEFAZ would refuse.
 func checkRespTec(r RespTec) error {
 	var missing []string
 	for _, f := range []struct{ name, value string }{
@@ -143,7 +169,7 @@ func checkRespTec(r RespTec) error {
 		}
 	}
 	if len(missing) > 0 {
-		return errors.New("responsável técnico incompleto: falta " + strings.Join(missing, ", "))
+		return &EmitterError{Err: errors.New("responsável técnico incompleto: falta " + strings.Join(missing, ", "))}
 	}
 
 	var p Problems
@@ -155,7 +181,7 @@ func checkRespTec(r RespTec) error {
 	checkText("responsável técnico: email", r.Email, 6, 60, add)
 	checkPhone("responsável técnico", r.Phone, add)
 	if p != nil {
-		return p
+		return &EmitterError{Err: p}
 	}
 	return nil
 }
