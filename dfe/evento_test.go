@@ -30,7 +30,7 @@ func TestCiencia135(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ciencia: %v", err)
 	}
-	if r.CStat != "135" || r.Duplicate || r.Protocol != "891260000000003" {
+	if r.CStat != "135" || r.Outcome != dfe.EventOutcomeRegistered || r.Protocol != "891260000000003" {
 		t.Errorf("result = %+v", r)
 	}
 
@@ -84,8 +84,8 @@ func TestCiencia573Duplicate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ciencia: %v", err)
 	}
-	if !r.Duplicate || r.XML != nil {
-		t.Errorf("result = %+v, want Duplicate without a receipt", r)
+	if r.Outcome != dfe.EventOutcomeAlready || r.XML != nil {
+		t.Errorf("result = %+v, want EventOutcomeAlready without a receipt", r)
 	}
 }
 

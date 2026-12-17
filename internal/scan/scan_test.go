@@ -67,7 +67,7 @@ func (f *fakeSEFAZ) Ciencia(ctx context.Context, c, key string, at time.Time) (d
 		return dfe.EventResult{}, f.cienciaErr
 	}
 	if f.duplicate {
-		return dfe.EventResult{CStat: "573", Duplicate: true, XML: []byte("<procEventoNFe/>")}, nil
+		return dfe.EventResult{Outcome: dfe.EventOutcomeAlready, CStat: "573", XML: []byte("<procEventoNFe/>")}, nil
 	}
 	return dfe.EventResult{CStat: "135", XML: []byte("<procEventoNFe/>")}, nil
 }

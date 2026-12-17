@@ -151,3 +151,17 @@ func MustAffect(res sql.Result, none error) error {
 	}
 	return nil
 }
+
+// Affected returns how many rows the results changed, all together. An
+// error of any of the counts is returned, not taken as no row.
+func Affected(results ...sql.Result) (int64, error) {
+	var total int64
+	for _, res := range results {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("rows affected: %w", err)
+		}
+		total += n
+	}
+	return total, nil
+}

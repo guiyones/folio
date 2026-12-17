@@ -2,9 +2,12 @@
 *.pfx
 *.p12
 .env
-mise.local.toml
+mise.local.toml*
 
 # Saída do folio consulta.
 out/
 
 .superpowers/
+
+# Dados reais do emitente gerados pelo folio sefaz cadastro --emitente.
+/emitente.json

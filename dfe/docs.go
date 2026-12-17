@@ -194,23 +194,15 @@ func ParseEvent(kind Kind, data []byte) (Event, error) {
 // as cents. NF-e amounts use a dot and no thousands separator.
 func ParseCents(s string) (int64, error) {
 	s = strings.TrimSpace(s)
-	whole, frac, hasFrac := strings.Cut(s, ".")
-	if whole == "" || (hasFrac && (frac == "" || len(frac) > 2)) {
-		return 0, fmt.Errorf("valor %q inválido", s)
+	d, err := ParseDecimal(s, 2)
+	if err != nil {
+		return 0, fmt.Errorf("valor: %w", err)
 	}
-	for len(frac) < 2 {
-		frac += "0"
+	c := d.rescale(2)
+	if !c.IsInt64() {
+		return 0, fmt.Errorf("valor %q fora do limite", s)
 	}
-
-	w, err := strconv.ParseInt(whole, 10, 64)
-	if err != nil || w < 0 {
-		return 0, fmt.Errorf("valor %q inválido", s)
-	}
-	f, err := strconv.ParseInt(frac, 10, 64)
-	if err != nil || f < 0 {
-		return 0, fmt.Errorf("valor %q inválido", s)
-	}
-	return w*100 + f, nil
+	return c.Int64(), nil
 }
 
 func buildNote(what, key, emit, name, issued, total string, sit Situation) (Note, error) {

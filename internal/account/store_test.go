@@ -11,7 +11,9 @@ import (
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/platform/crypt"
+	sqldb "github.com/guiyones/folio/internal/platform/db"
 	"github.com/guiyones/folio/internal/platform/db/dbtest"
 	"github.com/jmoiron/sqlx"
 )
@@ -323,5 +325,70 @@ func TestCanScan(t *testing.T) {
 	a.NextScanAt = now
 	if err := st.CanScan(ctx, a, now); err != nil {
 		t.Errorf("due: err = %v", err)
+	}
+}
+
+func TestClaimSkipsScanDisabled(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := account.NewStore(db)
+	ctx := context.Background()
+
+	a, err := st.Create(ctx, newAccount(newClient(t, db, "cadim")), now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	box, err := crypt.NewBox("k1", bytes.Repeat([]byte{3}, 32))
+	if err != nil {
+		t.Fatalf("box: %v", err)
+	}
+	pfx, pass := dfetest.NewCert(t, a.CNPJ, now.AddDate(1, 0, 0))
+	if _, err := account.UploadCertificate(ctx, st, box, a, pfx, pass, now); err != nil {
+		t.Fatalf("certificate: %v", err)
+	}
+
+	accounttest.SetScanEnabled(t, db, a.ID, false)
+	if _, found, err := st.Claim(ctx, now, now.Add(time.Hour)); err != nil || found {
+		t.Errorf("claim = found %v, err %v; want none", found, err)
+	}
+	a, err = st.ByID(ctx, a.ID)
+	if err != nil {
+		t.Fatalf("by id: %v", err)
+	}
+	if a.ScanEnabled {
+		t.Error("ScanEnabled = true, want false")
+	}
+	if err := st.CanScan(ctx, a, now); !errors.Is(err, account.ErrScanDisabled) {
+		t.Errorf("can scan: err = %v, want ErrScanDisabled", err)
+	}
+
+	accounttest.SetScanEnabled(t, db, a.ID, true)
+	if _, found, err := st.Claim(ctx, now, now.Add(time.Hour)); err != nil || !found {
+		t.Errorf("claim = found %v, err %v; want the account", found, err)
+	}
+	err = sqldb.WithTx(ctx, db, func(tx *sqlx.Tx) error { return account.SetScanEnabledTx(ctx, tx, uuid.NewV7(), true) })
+	if !errors.Is(err, account.ErrNotFound) {
+		t.Errorf("unknown account: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCreateNoScan(t *testing.T) {
+	t.Parallel()
+	db := dbtest.New(t)
+	st := account.NewStore(db)
+	ctx := context.Background()
+
+	na := newAccount(newClient(t, db, "cadim"))
+	na.NoScan = true
+	a, err := st.Create(ctx, na, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	stored, err := st.ByID(ctx, a.ID)
+	if err != nil {
+		t.Fatalf("by id: %v", err)
+	}
+	if a.ScanEnabled || stored.ScanEnabled {
+		t.Errorf("ScanEnabled = %v returned, %v stored; want false", a.ScanEnabled, stored.ScanEnabled)
 	}
 }

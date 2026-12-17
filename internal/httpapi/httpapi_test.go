@@ -18,7 +18,9 @@ import (
 	"github.com/guiyones/folio/dfe"
 	"github.com/guiyones/folio/dfe/dfetest"
 	"github.com/guiyones/folio/internal/account"
+	"github.com/guiyones/folio/internal/account/accounttest"
 	"github.com/guiyones/folio/internal/apiclient"
+	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/httpapi"
 	"github.com/guiyones/folio/internal/note"
 	"github.com/guiyones/folio/internal/platform/crypt"
@@ -40,6 +42,7 @@ type api struct {
 	accounts *account.Store
 	notes    *note.Store
 	clients  *apiclient.Store
+	emit     *emit.Store
 	box      *crypt.Box
 	now      time.Time
 }
@@ -58,11 +61,12 @@ func setup(t *testing.T) *api {
 		t.Fatalf("box: %v", err)
 	}
 
-	a := &api{t: t, db: conn, accounts: account.NewStore(conn), notes: note.NewStore(conn), clients: apiclient.NewStore(conn), box: box, now: t0}
+	a := &api{t: t, db: conn, accounts: account.NewStore(conn), notes: note.NewStore(conn), clients: apiclient.NewStore(conn), emit: emit.NewStore(conn), box: box, now: t0}
 	a.srv = httptest.NewServer(httpapi.New(httpapi.Deps{
 		Accounts: a.accounts,
 		Notes:    a.notes,
 		Clients:  a.clients,
+		Emit:     a.emit,
 		Box:      box,
 		Now:      func() time.Time { return a.now },
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -671,3 +675,43 @@ func TestManualCiencia(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestScanDisabled409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	a.upload(tn.account, t0.AddDate(1, 0, 0))
+	accounttest.SetScanEnabled(t, a.db, tn.account.ID, false)
+
+	r := a.post("/v1/accounts/"+tn.account.ID.String()+"/scan", tn.key)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "a consulta da conta está desligada" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+}
+
+// A Ciência only leaves in a scan: with the scan off it would be accepted
+// and never sent.
+func TestManualCienciaScanDisabled409(t *testing.T) {
+	t.Parallel()
+	a := setup(t)
+	tn := a.tenant("cadim", cnpj)
+	if _, err := a.db.Exec(`UPDATE accounts SET auto_ciencia = false`); err != nil {
+		t.Fatalf("Seeding error: %s", err)
+	}
+	tn.account.AutoCiencia = false
+	n := a.addNote(tn.account, key[:43]+"6", 1, false)
+	accounttest.SetScanEnabled(t, a.db, tn.account.ID, false)
+
+	r := a.post("/v1/notes/"+n.ID.String()+"/ciencia", tn.key)
+	if r.status != http.StatusConflict || r.errorMessage(t) != "a consulta da conta está desligada" {
+		t.Errorf("status = %d %s", r.status, r.body)
+	}
+
+	got, err := a.notes.ForClient(context.Background(), tn.client.ID, n.ID)
+	if err != nil {
+		t.Fatalf("note: %v", err)
+	}
+	if got.Ciencia != n.Ciencia || got.Seq != n.Seq {
+		t.Errorf("note changed: ciência %q seq %d, want %q and %d", got.Ciencia, got.Seq, n.Ciencia, n.Seq)
+	}
+}

@@ -1,6 +1,7 @@
 // Package httpapi serves the folio API described in openapi.yaml. The code
 // in gen is generated from that file (make generate); handlers here only
-// translate HTTP into calls to the account, note and apiclient packages.
+// translate HTTP into calls to the account, note, emit and apiclient
+// packages.
 package httpapi
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/guiyones/folio/internal/account"
 	"github.com/guiyones/folio/internal/apiclient"
+	"github.com/guiyones/folio/internal/emit"
 	"github.com/guiyones/folio/internal/httpapi/gen"
 	"github.com/guiyones/folio/internal/note"
 	"github.com/guiyones/folio/internal/platform/crypt"
@@ -31,6 +33,7 @@ type Deps struct {
 	Accounts *account.Store
 	Notes    *note.Store
 	Clients  *apiclient.Store
+	Emit     *emit.Store
 	Box      *crypt.Box
 	Now      func() time.Time
 	Log      *slog.Logger

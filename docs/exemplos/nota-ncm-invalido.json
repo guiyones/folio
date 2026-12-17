@@ -1,0 +1,51 @@
+{
+  "nat_op": "Venda de mercadoria",
+  "presence": 1,
+  "recipient": {
+    "cnpj": "12345678000195",
+    "name": "Mercado Modelo Ltda",
+    "ie": "9876543254",
+    "email": "compras@example.com",
+    "address": {
+      "street": "Avenida das Palmeiras",
+      "number": "250",
+      "complement": "Sala 2",
+      "district": "Batel",
+      "city_code": 4106902,
+      "city_name": "Curitiba",
+      "uf": "PR",
+      "cep": "80420000",
+      "phone": "4132000000"
+    }
+  },
+  "items": [
+    {
+      "code": "P001", "description": "Panela de aluminio 20cm", "gtin": "", "ncm": "76151000", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "2.0000", "unit_price": "10.0000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "P002", "description": "Concha de inox", "gtin": "", "ncm": "73239300", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "1.0000", "unit_price": "15.5000",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    },
+    {
+      "code": "P003", "description": "Pano de prato", "gtin": "", "ncm": "99999999", "cest": "",
+      "cfop": "5102", "unit": "UN", "qty": "3.0000", "unit_price": "4.2500",
+      "discount_cents": 0, "freight_cents": 0, "insurance_cents": 0, "other_cents": 0,
+      "origin": 0, "csosn": "102", "pis_cst": "99", "cofins_cst": "99"
+    }
+  ],
+  "discount_cents": 0,
+  "freight_cents": 0,
+  "insurance_cents": 0,
+  "other_cents": 0,
+  "transport": { "mode": 9, "carrier_cnpj": "", "carrier_name": "", "volumes": 0 },
+  "payments": [
+    { "kind": "01", "description": "", "amount_cents": 3000, "term": 0 },
+    { "kind": "17", "description": "", "amount_cents": 1825, "term": 0 }
+  ],
+  "extra": "Documento emitido por ME ou EPP optante pelo Simples Nacional."
+}

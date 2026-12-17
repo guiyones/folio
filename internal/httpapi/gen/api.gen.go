@@ -86,24 +86,81 @@ func (e EventOrigin) Valid() bool {
 	}
 }
 
+// Defines values for NFeEventStatus.
+const (
+	NFeEventStatusHomologado NFeEventStatus = "homologado"
+	NFeEventStatusNaFila     NFeEventStatus = "na_fila"
+	NFeEventStatusRecusado   NFeEventStatus = "recusado"
+)
+
+// Valid indicates whether the value is a known member of the NFeEventStatus enum.
+func (e NFeEventStatus) Valid() bool {
+	switch e {
+	case NFeEventStatusHomologado:
+		return true
+	case NFeEventStatusNaFila:
+		return true
+	case NFeEventStatusRecusado:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NFeStatus.
+const (
+	NFeStatusAutorizada  NFeStatus = "autorizada"
+	NFeStatusCancelada   NFeStatus = "cancelada"
+	NFeStatusCancelando  NFeStatus = "cancelando"
+	NFeStatusDenegada    NFeStatus = "denegada"
+	NFeStatusEnviando    NFeStatus = "enviando"
+	NFeStatusNaFila      NFeStatus = "na_fila"
+	NFeStatusRejeitada   NFeStatus = "rejeitada"
+	NFeStatusVerificando NFeStatus = "verificando"
+)
+
+// Valid indicates whether the value is a known member of the NFeStatus enum.
+func (e NFeStatus) Valid() bool {
+	switch e {
+	case NFeStatusAutorizada:
+		return true
+	case NFeStatusCancelada:
+		return true
+	case NFeStatusCancelando:
+		return true
+	case NFeStatusDenegada:
+		return true
+	case NFeStatusEnviando:
+		return true
+	case NFeStatusNaFila:
+		return true
+	case NFeStatusRejeitada:
+		return true
+	case NFeStatusVerificando:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NoteStatus.
 const (
-	Cancelada NoteStatus = "cancelada"
-	Completa  NoteStatus = "completa"
-	Denegada  NoteStatus = "denegada"
-	Resumo    NoteStatus = "resumo"
+	NoteStatusCancelada NoteStatus = "cancelada"
+	NoteStatusCompleta  NoteStatus = "completa"
+	NoteStatusDenegada  NoteStatus = "denegada"
+	NoteStatusResumo    NoteStatus = "resumo"
 )
 
 // Valid indicates whether the value is a known member of the NoteStatus enum.
 func (e NoteStatus) Valid() bool {
 	switch e {
-	case Cancelada:
+	case NoteStatusCancelada:
 		return true
-	case Completa:
+	case NoteStatusCompleta:
 		return true
-	case Denegada:
+	case NoteStatusDenegada:
 		return true
-	case Resumo:
+	case NoteStatusResumo:
 		return true
 	default:
 		return false
@@ -175,6 +232,207 @@ type EventList struct {
 	Events []Event `json:"events"`
 }
 
+// NFe defines model for NFe.
+type NFe struct {
+	// CancelStuck O cancelamento pedido para a nota parou depois de muitas tentativas e
+	// espera o suporte (`folio admin nfe-retry`). A nota continua em cancelando;
+	// o motivo está no evento, em `GET /nfe/{nfeId}/eventos`.
+	CancelStuck bool      `json:"cancel_stuck"`
+	CreatedAt   time.Time `json:"created_at"`
+	Id          string    `json:"id"`
+
+	// IssuedAt Data de emissão; nula até o folio reservar o número
+	IssuedAt *time.Time `json:"issued_at"`
+
+	// Key Chave de acesso, 44 dígitos; nula até o folio reservar o número
+	Key *string `json:"key"`
+
+	// LastCstat Último código de situação da SEFAZ
+	LastCstat string `json:"last_cstat"`
+
+	// LastMessage Último motivo da SEFAZ, ou o que o folio está esperando
+	LastMessage string `json:"last_message"`
+
+	// Numero Nulo até o folio reservar o número
+	Numero *int64 `json:"numero"`
+
+	// Protocol Protocolo de autorização da SEFAZ
+	Protocol string `json:"protocol"`
+
+	// Reference A referência enviada no pedido
+	Reference string `json:"reference"`
+
+	// Seq Posição no cursor de mudanças
+	Seq int64 `json:"seq"`
+
+	// Serie Nula até o folio reservar o número
+	Serie *int `json:"serie"`
+
+	// Status na_fila (esperando a vez), enviando, verificando (perguntando à SEFAZ o que
+	// aconteceu), autorizada, rejeitada, denegada, cancelando, cancelada.
+	Status NFeStatus `json:"status"`
+
+	// Stuck A nota parou depois de muitas tentativas e espera o suporte
+	Stuck bool `json:"stuck"`
+
+	// TotalCents Valor total da nota (vNF), em centavos
+	TotalCents int64 `json:"total_cents"`
+}
+
+// NFeAddress defines model for NFeAddress.
+type NFeAddress struct {
+	Cep string `json:"cep"`
+
+	// CityCode Código IBGE do município, 7 dígitos
+	CityCode   int    `json:"city_code"`
+	CityName   string `json:"city_name"`
+	Complement string `json:"complement,omitempty"`
+	District   string `json:"district"`
+	Number     string `json:"number"`
+	Phone      string `json:"phone,omitempty"`
+	Street     string `json:"street"`
+	Uf         string `json:"uf"`
+}
+
+// NFeCancelRequest defines model for NFeCancelRequest.
+type NFeCancelRequest struct {
+	// Justification Por que a nota é cancelada, de 15 a 255 caracteres. Os espaços do começo e
+	// do fim são tirados antes de contar. Fora desse tamanho, ou com caractere
+	// que a SEFAZ não aceita (quebra de linha, emoji), a resposta é 422.
+	Justification string `json:"justification"`
+}
+
+// NFeEvent defines model for NFeEvent.
+type NFeEvent struct {
+	// Attempts Quantas vezes o folio já tentou enviar o evento
+	Attempts  int       `json:"attempts"`
+	CreatedAt time.Time `json:"created_at"`
+
+	// Cstat Último código de situação da SEFAZ para o evento
+	Cstat         string `json:"cstat"`
+	Id            string `json:"id"`
+	Justification string `json:"justification"`
+
+	// Message Último motivo da SEFAZ, ou o que o folio está esperando
+	Message string `json:"message"`
+
+	// Protocol Protocolo do evento homologado
+	Protocol string `json:"protocol"`
+
+	// Status na_fila (esperando a SEFAZ), homologado (a nota está cancelada) ou recusado
+	// (a nota voltou a autorizada; o motivo está em message).
+	Status NFeEventStatus `json:"status"`
+
+	// Stuck O evento parou depois de muitas tentativas e espera o suporte. Enquanto
+	// isso a nota fica em cancelando e as notas novas da conta ficam na fila.
+	Stuck bool `json:"stuck"`
+
+	// Type Tipo do evento na SEFAZ; 110111 é o cancelamento
+	Type      string    `json:"type"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// NFeEventStatus na_fila (esperando a SEFAZ), homologado (a nota está cancelada) ou recusado
+// (a nota voltou a autorizada; o motivo está em message).
+type NFeEventStatus string
+
+// NFeEventList defines model for NFeEventList.
+type NFeEventList struct {
+	Items []NFeEvent `json:"items"`
+}
+
+// NFeItem defines model for NFeItem.
+type NFeItem struct {
+	Cest           string `json:"cest,omitempty"`
+	Cfop           string `json:"cfop"`
+	Code           string `json:"code"`
+	CofinsCst      string `json:"cofins_cst"`
+	Csosn          string `json:"csosn"`
+	Description    string `json:"description"`
+	DiscountCents  int64  `json:"discount_cents,omitempty"`
+	FreightCents   int64  `json:"freight_cents,omitempty"`
+	Gtin           string `json:"gtin,omitempty"`
+	InsuranceCents int64  `json:"insurance_cents,omitempty"`
+	Ncm            string `json:"ncm"`
+	Origin         int    `json:"origin"`
+	OtherCents     int64  `json:"other_cents,omitempty"`
+	PisCst         string `json:"pis_cst"`
+
+	// Qty Example: 2.0000
+	Qty  string `json:"qty"`
+	Unit string `json:"unit"`
+
+	// UnitPrice Example: 10.0000
+	UnitPrice string `json:"unit_price"`
+}
+
+// NFeList defines model for NFeList.
+type NFeList struct {
+	Items     []NFe `json:"items"`
+	NextAfter int64 `json:"next_after"`
+}
+
+// NFePayment defines model for NFePayment.
+type NFePayment struct {
+	AmountCents int64  `json:"amount_cents"`
+	Description string `json:"description,omitempty"`
+
+	// Kind tPag
+	Kind string `json:"kind"`
+
+	// Term indPag, 0 ou 1
+	Term int `json:"term,omitempty"`
+}
+
+// NFeRecipient defines model for NFeRecipient.
+type NFeRecipient struct {
+	Address NFeAddress `json:"address"`
+	Cnpj    string     `json:"cnpj"`
+	Email   string     `json:"email,omitempty"`
+	Ie      string     `json:"ie,omitempty"`
+	Name    string     `json:"name"`
+}
+
+// NFeRequest A nota, no mesmo formato do docs/exemplos/nota.json que o terminal lê. Os
+// valores em dinheiro vão em centavos; quantidade e preço unitário, como texto
+// com até 4 casas ("2.0000").
+type NFeRequest struct {
+	DiscountCents int64 `json:"discount_cents,omitempty"`
+
+	// Extra Informações complementares (infCpl)
+	Extra          string    `json:"extra,omitempty"`
+	FreightCents   int64     `json:"freight_cents,omitempty"`
+	InsuranceCents int64     `json:"insurance_cents,omitempty"`
+	Items          []NFeItem `json:"items"`
+
+	// NatOp Natureza da operação
+	NatOp      string       `json:"nat_op"`
+	OtherCents int64        `json:"other_cents,omitempty"`
+	Payments   []NFePayment `json:"payments"`
+
+	// Presence indPres
+	Presence  int          `json:"presence"`
+	Recipient NFeRecipient `json:"recipient"`
+
+	// Reference Livre, para você achar a nota depois (o número do pedido, por exemplo)
+	Reference string       `json:"reference,omitempty"`
+	Transport NFeTransport `json:"transport"`
+}
+
+// NFeStatus na_fila (esperando a vez), enviando, verificando (perguntando à SEFAZ o que
+// aconteceu), autorizada, rejeitada, denegada, cancelando, cancelada.
+type NFeStatus string
+
+// NFeTransport defines model for NFeTransport.
+type NFeTransport struct {
+	CarrierCnpj string `json:"carrier_cnpj,omitempty"`
+	CarrierName string `json:"carrier_name,omitempty"`
+
+	// Mode modFrete (9 = sem frete)
+	Mode    *int `json:"mode"`
+	Volumes int  `json:"volumes,omitempty"`
+}
+
 // Note defines model for Note.
 type Note struct {
 	Ciencia CienciaStatus `json:"ciencia"`
@@ -206,6 +464,14 @@ type NoteList struct {
 // NoteStatus defines model for NoteStatus.
 type NoteStatus string
 
+// Problems defines model for Problems.
+type Problems struct {
+	Error string `json:"error"`
+
+	// Problems Tudo o que precisa ser corrigido, na ordem dos campos
+	Problems []string `json:"problems"`
+}
+
 // ScanRequested defines model for ScanRequested.
 type ScanRequested struct {
 	NextScanAt time.Time `json:"next_scan_at"`
@@ -219,6 +485,12 @@ type ScanTooSoon struct {
 
 // ID defines model for ID.
 type ID = string
+
+// NFeEventID defines model for NFeEventID.
+type NFeEventID = string
+
+// NFeID defines model for NFeID.
+type NFeID = string
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -250,6 +522,19 @@ type UploadCertificateMultipartBody struct {
 	Pfx openapi_types.File `json:"pfx"`
 }
 
+// ListNFeParams defines parameters for ListNFe.
+type ListNFeParams struct {
+	// After O next_after da página anterior; 0 começa do início
+	After *int64 `form:"after,omitempty" json:"after,omitempty"`
+	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// CreateNFeParams defines parameters for CreateNFe.
+type CreateNFeParams struct {
+	// IdempotencyKey Identifica o pedido do seu lado, como o número do pedido
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // ListNotesParams defines parameters for ListNotes.
 type ListNotesParams struct {
 	// After O next_after da página anterior; 0 começa do início
@@ -259,6 +544,12 @@ type ListNotesParams struct {
 
 // UploadCertificateMultipartRequestBody defines body for UploadCertificate for multipart/form-data ContentType.
 type UploadCertificateMultipartRequestBody UploadCertificateMultipartBody
+
+// CreateNFeJSONRequestBody defines body for CreateNFe for application/json ContentType.
+type CreateNFeJSONRequestBody = NFeRequest
+
+// CancelNFeJSONRequestBody defines body for CancelNFe for application/json ContentType.
+type CancelNFeJSONRequestBody = NFeCancelRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -271,6 +562,30 @@ type ServerInterface interface {
 	// UploadCertificate Envia o certificado A1 da conta, substituindo o anterior
 	// (PUT /v1/accounts/{id}/certificate)
 	UploadCertificate(w http.ResponseWriter, r *http.Request, id ID)
+	// ListNFe Lista as NF-e emitidas pela conta que mudaram depois do cursor
+	// (GET /v1/accounts/{id}/nfe)
+	ListNFe(w http.ResponseWriter, r *http.Request, id ID, params ListNFeParams)
+	// CreateNFe Pede a emissão de uma NF-e pela conta
+	// (POST /v1/accounts/{id}/nfe)
+	CreateNFe(w http.ResponseWriter, r *http.Request, id ID, params CreateNFeParams)
+	// GetNFe Mostra uma NF-e emitida pela conta
+	// (GET /v1/accounts/{id}/nfe/{nfeId})
+	GetNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
+	// CancelNFe Pede o cancelamento de uma NF-e autorizada
+	// (POST /v1/accounts/{id}/nfe/{nfeId}/cancelamento)
+	CancelNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
+	// ListNFeEvents Lista os eventos de uma NF-e emitida pela conta (os cancelamentos pedidos)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/eventos)
+	ListNFeEvents(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
+	// GetNFeEventXML Baixa o XML de um evento homologado da NF-e (procEventoNFe, com o protocolo)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/eventos/{eventId}/xml)
+	GetNFeEventXML(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID, eventId NFeEventID)
+	// GetNFePDF Baixa o DANFE da NF-e autorizada ou cancelada, em PDF
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/pdf)
+	GetNFePDF(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
+	// GetNFeXML Baixa o XML autorizado da NF-e (nfeProc, com o protocolo)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/xml)
+	GetNFeXML(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID)
 	// ListNotes Lista as notas da conta que mudaram depois do cursor
 	// (GET /v1/accounts/{id}/notes)
 	ListNotes(w http.ResponseWriter, r *http.Request, id ID, params ListNotesParams)
@@ -360,6 +675,334 @@ func (siw *ServerInterfaceWrapper) UploadCertificate(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UploadCertificate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNFe operation middleware
+func (siw *ServerInterfaceWrapper) ListNFe(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNFeParams
+
+	// ------------- Optional query parameter "after" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNFe(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateNFe operation middleware
+func (siw *ServerInterfaceWrapper) CreateNFe(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateNFeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNFe(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNFe operation middleware
+func (siw *ServerInterfaceWrapper) GetNFe(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNFe(w, r, id, nfeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelNFe operation middleware
+func (siw *ServerInterfaceWrapper) CancelNFe(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelNFe(w, r, id, nfeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNFeEvents operation middleware
+func (siw *ServerInterfaceWrapper) ListNFeEvents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNFeEvents(w, r, id, nfeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNFeEventXML operation middleware
+func (siw *ServerInterfaceWrapper) GetNFeEventXML(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "eventId" -------------
+	var eventId NFeEventID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "eventId", r.PathValue("eventId"), &eventId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "eventId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNFeEventXML(w, r, id, nfeId, eventId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNFePDF operation middleware
+func (siw *ServerInterfaceWrapper) GetNFePDF(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNFePDF(w, r, id, nfeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNFeXML operation middleware
+func (siw *ServerInterfaceWrapper) GetNFeXML(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "nfeId" -------------
+	var nfeId NFeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "nfeId", r.PathValue("nfeId"), &nfeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "nfeId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNFeXML(w, r, id, nfeId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -710,6 +1353,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/notes/{id}/xml", wrapper.GetNoteXML)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/notes/{id}/events", wrapper.ListNoteEvents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/notes/{id}/ciencia", wrapper.RequestCiencia)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe", wrapper.ListNFe)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/accounts/{id}/nfe", wrapper.CreateNFe)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}", wrapper.GetNFe)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/xml", wrapper.GetNFeXML)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/pdf", wrapper.GetNFePDF)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/cancelamento", wrapper.CancelNFe)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/eventos", wrapper.ListNFeEvents)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/accounts/{id}/nfe/{nfeId}/eventos/{eventId}/xml", wrapper.GetNFeEventXML)
 
 	return m
 }
@@ -951,6 +1602,773 @@ func (response UploadCertificate422JSONResponse) VisitUploadCertificateResponse(
 type UploadCertificate500JSONResponse struct{ InternalJSONResponse }
 
 func (response UploadCertificate500JSONResponse) VisitUploadCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeRequestObject struct {
+	Id     ID `json:"id"`
+	Params ListNFeParams
+}
+
+type ListNFeResponseObject interface {
+	VisitListNFeResponse(w http.ResponseWriter) error
+}
+
+type ListNFe200JSONResponse NFeList
+
+func (response ListNFe200JSONResponse) VisitListNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListNFe400JSONResponse) VisitListNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNFe401JSONResponse) VisitListNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFe404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListNFe404JSONResponse) VisitListNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFe500JSONResponse struct{ InternalJSONResponse }
+
+func (response ListNFe500JSONResponse) VisitListNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFeRequestObject struct {
+	Id     ID `json:"id"`
+	Params CreateNFeParams
+	Body   *CreateNFeJSONRequestBody
+}
+
+type CreateNFeResponseObject interface {
+	VisitCreateNFeResponse(w http.ResponseWriter) error
+}
+
+type CreateNFe202JSONResponse NFe
+
+func (response CreateNFe202JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateNFe400JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateNFe401JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFe404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateNFe404JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFe409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateNFe409JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFe422JSONResponse Problems
+
+func (response CreateNFe422JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNFe500JSONResponse struct{ InternalJSONResponse }
+
+func (response CreateNFe500JSONResponse) VisitCreateNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+}
+
+type GetNFeResponseObject interface {
+	VisitGetNFeResponse(w http.ResponseWriter) error
+}
+
+type GetNFe200JSONResponse NFe
+
+func (response GetNFe200JSONResponse) VisitGetNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetNFe400JSONResponse) VisitGetNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetNFe401JSONResponse) VisitGetNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFe404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetNFe404JSONResponse) VisitGetNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFe500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetNFe500JSONResponse) VisitGetNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFeRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+	Body  *CancelNFeJSONRequestBody
+}
+
+type CancelNFeResponseObject interface {
+	VisitCancelNFeResponse(w http.ResponseWriter) error
+}
+
+type CancelNFe202JSONResponse NFe
+
+func (response CancelNFe202JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CancelNFe400JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CancelNFe401JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CancelNFe404JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CancelNFe409JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe422JSONResponse struct{ UnprocessableJSONResponse }
+
+func (response CancelNFe422JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelNFe500JSONResponse struct{ InternalJSONResponse }
+
+func (response CancelNFe500JSONResponse) VisitCancelNFeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEventsRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+}
+
+type ListNFeEventsResponseObject interface {
+	VisitListNFeEventsResponse(w http.ResponseWriter) error
+}
+
+type ListNFeEvents200JSONResponse NFeEventList
+
+func (response ListNFeEvents200JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListNFeEvents400JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListNFeEvents401JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListNFeEvents404JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNFeEvents500JSONResponse struct{ InternalJSONResponse }
+
+func (response ListNFeEvents500JSONResponse) VisitListNFeEventsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeEventXMLRequestObject struct {
+	Id      ID         `json:"id"`
+	NfeId   NFeID      `json:"nfeId"`
+	EventId NFeEventID `json:"eventId"`
+}
+
+type GetNFeEventXMLResponseObject interface {
+	VisitGetNFeEventXMLResponse(w http.ResponseWriter) error
+}
+
+type GetNFeEventXML200ApplicationxmlResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response GetNFeEventXML200ApplicationxmlResponse) VisitGetNFeEventXMLResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/xml")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetNFeEventXML400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetNFeEventXML400JSONResponse) VisitGetNFeEventXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeEventXML401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetNFeEventXML401JSONResponse) VisitGetNFeEventXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeEventXML404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetNFeEventXML404JSONResponse) VisitGetNFeEventXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeEventXML409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetNFeEventXML409JSONResponse) VisitGetNFeEventXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeEventXML500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetNFeEventXML500JSONResponse) VisitGetNFeEventXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFePDFRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+}
+
+type GetNFePDFResponseObject interface {
+	VisitGetNFePDFResponse(w http.ResponseWriter) error
+}
+
+type GetNFePDF200ResponseHeaders struct {
+	ContentDisposition *string
+}
+
+type GetNFePDF200ApplicationpdfResponse struct {
+	Body          io.Reader
+	Headers       GetNFePDF200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetNFePDF200ApplicationpdfResponse) VisitGetNFePDFResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/pdf")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.ContentDisposition != nil {
+		w.Header().Set("Content-Disposition", fmt.Sprint(*response.Headers.ContentDisposition))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetNFePDF400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetNFePDF400JSONResponse) VisitGetNFePDFResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFePDF401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetNFePDF401JSONResponse) VisitGetNFePDFResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFePDF404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetNFePDF404JSONResponse) VisitGetNFePDFResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFePDF409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetNFePDF409JSONResponse) VisitGetNFePDFResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFePDF500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetNFePDF500JSONResponse) VisitGetNFePDFResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(500)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeXMLRequestObject struct {
+	Id    ID    `json:"id"`
+	NfeId NFeID `json:"nfeId"`
+}
+
+type GetNFeXMLResponseObject interface {
+	VisitGetNFeXMLResponse(w http.ResponseWriter) error
+}
+
+type GetNFeXML200ResponseHeaders struct {
+	XFolioSituacao *NFeStatus
+}
+
+type GetNFeXML200ApplicationxmlResponse struct {
+	Body          io.Reader
+	Headers       GetNFeXML200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetNFeXML200ApplicationxmlResponse) VisitGetNFeXMLResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/xml")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	if response.Headers.XFolioSituacao != nil {
+		w.Header().Set("X-Folio-Situacao", fmt.Sprint(*response.Headers.XFolioSituacao))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetNFeXML400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetNFeXML400JSONResponse) VisitGetNFeXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeXML401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetNFeXML401JSONResponse) VisitGetNFeXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeXML404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetNFeXML404JSONResponse) VisitGetNFeXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeXML409JSONResponse struct{ ConflictJSONResponse }
+
+func (response GetNFeXML409JSONResponse) VisitGetNFeXMLResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNFeXML500JSONResponse struct{ InternalJSONResponse }
+
+func (response GetNFeXML500JSONResponse) VisitGetNFeXMLResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -1586,6 +3004,30 @@ type StrictServerInterface interface {
 	// UploadCertificate Envia o certificado A1 da conta, substituindo o anterior
 	// (PUT /v1/accounts/{id}/certificate)
 	UploadCertificate(ctx context.Context, request UploadCertificateRequestObject) (UploadCertificateResponseObject, error)
+	// ListNFe Lista as NF-e emitidas pela conta que mudaram depois do cursor
+	// (GET /v1/accounts/{id}/nfe)
+	ListNFe(ctx context.Context, request ListNFeRequestObject) (ListNFeResponseObject, error)
+	// CreateNFe Pede a emissão de uma NF-e pela conta
+	// (POST /v1/accounts/{id}/nfe)
+	CreateNFe(ctx context.Context, request CreateNFeRequestObject) (CreateNFeResponseObject, error)
+	// GetNFe Mostra uma NF-e emitida pela conta
+	// (GET /v1/accounts/{id}/nfe/{nfeId})
+	GetNFe(ctx context.Context, request GetNFeRequestObject) (GetNFeResponseObject, error)
+	// CancelNFe Pede o cancelamento de uma NF-e autorizada
+	// (POST /v1/accounts/{id}/nfe/{nfeId}/cancelamento)
+	CancelNFe(ctx context.Context, request CancelNFeRequestObject) (CancelNFeResponseObject, error)
+	// ListNFeEvents Lista os eventos de uma NF-e emitida pela conta (os cancelamentos pedidos)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/eventos)
+	ListNFeEvents(ctx context.Context, request ListNFeEventsRequestObject) (ListNFeEventsResponseObject, error)
+	// GetNFeEventXML Baixa o XML de um evento homologado da NF-e (procEventoNFe, com o protocolo)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/eventos/{eventId}/xml)
+	GetNFeEventXML(ctx context.Context, request GetNFeEventXMLRequestObject) (GetNFeEventXMLResponseObject, error)
+	// GetNFePDF Baixa o DANFE da NF-e autorizada ou cancelada, em PDF
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/pdf)
+	GetNFePDF(ctx context.Context, request GetNFePDFRequestObject) (GetNFePDFResponseObject, error)
+	// GetNFeXML Baixa o XML autorizado da NF-e (nfeProc, com o protocolo)
+	// (GET /v1/accounts/{id}/nfe/{nfeId}/xml)
+	GetNFeXML(ctx context.Context, request GetNFeXMLRequestObject) (GetNFeXMLResponseObject, error)
 	// ListNotes Lista as notas da conta que mudaram depois do cursor
 	// (GET /v1/accounts/{id}/notes)
 	ListNotes(ctx context.Context, request ListNotesRequestObject) (ListNotesResponseObject, error)
@@ -1724,6 +3166,237 @@ func (sh *strictHandler) UploadCertificate(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UploadCertificateResponseObject); ok {
 		if err := validResponse.VisitUploadCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNFe operation middleware
+func (sh *strictHandler) ListNFe(w http.ResponseWriter, r *http.Request, id ID, params ListNFeParams) {
+	var request ListNFeRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNFe(ctx, request.(ListNFeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNFe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNFeResponseObject); ok {
+		if err := validResponse.VisitListNFeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNFe operation middleware
+func (sh *strictHandler) CreateNFe(w http.ResponseWriter, r *http.Request, id ID, params CreateNFeParams) {
+	var request CreateNFeRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body CreateNFeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateNFe(ctx, request.(CreateNFeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNFe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNFeResponseObject); ok {
+		if err := validResponse.VisitCreateNFeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNFe operation middleware
+func (sh *strictHandler) GetNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request GetNFeRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNFe(ctx, request.(GetNFeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNFe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNFeResponseObject); ok {
+		if err := validResponse.VisitGetNFeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelNFe operation middleware
+func (sh *strictHandler) CancelNFe(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request CancelNFeRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	var body CancelNFeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelNFe(ctx, request.(CancelNFeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelNFe")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelNFeResponseObject); ok {
+		if err := validResponse.VisitCancelNFeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNFeEvents operation middleware
+func (sh *strictHandler) ListNFeEvents(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request ListNFeEventsRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNFeEvents(ctx, request.(ListNFeEventsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNFeEvents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNFeEventsResponseObject); ok {
+		if err := validResponse.VisitListNFeEventsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNFeEventXML operation middleware
+func (sh *strictHandler) GetNFeEventXML(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID, eventId NFeEventID) {
+	var request GetNFeEventXMLRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+	request.EventId = eventId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNFeEventXML(ctx, request.(GetNFeEventXMLRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNFeEventXML")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNFeEventXMLResponseObject); ok {
+		if err := validResponse.VisitGetNFeEventXMLResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNFePDF operation middleware
+func (sh *strictHandler) GetNFePDF(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request GetNFePDFRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNFePDF(ctx, request.(GetNFePDFRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNFePDF")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNFePDFResponseObject); ok {
+		if err := validResponse.VisitGetNFePDFResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNFeXML operation middleware
+func (sh *strictHandler) GetNFeXML(w http.ResponseWriter, r *http.Request, id ID, nfeId NFeID) {
+	var request GetNFeXMLRequestObject
+
+	request.Id = id
+	request.NfeId = nfeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNFeXML(ctx, request.(GetNFeXMLRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNFeXML")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNFeXMLResponseObject); ok {
+		if err := validResponse.VisitGetNFeXMLResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1919,51 +3592,100 @@ func (sh *strictHandler) GetNoteXML(w http.ResponseWriter, r *http.Request, id I
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"9pMdfui/BwA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

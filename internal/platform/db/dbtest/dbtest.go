@@ -57,6 +57,11 @@ func NewWithURL(t *testing.T) (*sqlx.DB, string) {
 	if err != nil {
 		t.Fatalf("opening admin database: %v", err)
 	}
+	// The admin connection is only used to create and drop the database:
+	// keeping it idle for the whole test doubles the connections each test
+	// holds, and the parallel tests of all packages then pass the server's
+	// max_connections.
+	dbA.SetMaxIdleConns(0)
 	// Each step registers its own cleanup as soon as it succeeds, so a later
 	// t.Fatalf still drops the database and closes the connections. Cleanups
 	// run in reverse: the test database closes, then it is dropped, then the

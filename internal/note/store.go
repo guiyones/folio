@@ -14,9 +14,6 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// MaxPage bounds a page of NotesAfter.
-const MaxPage = 500
-
 // Store keeps documents, notes and events in Postgres.
 type Store struct {
 	db *sqlx.DB
@@ -203,10 +200,8 @@ func (s *Store) ApplyEvent(ctx context.Context, tx account.LockedTx, accountID u
 }
 
 // NotesAfter returns up to limit notes of the account that changed after the
-// cursor after, oldest change first.
+// cursor after, oldest change first. The caller bounds limit.
 func (s *Store) NotesAfter(ctx context.Context, accountID uuid.UUID, after int64, limit int) ([]Note, error) {
-	limit = min(max(limit, 1), MaxPage)
-
 	const q = `SELECT ` + noteColumns + ` FROM notes
 	WHERE account_id = $1 AND seq > $2
 	ORDER BY seq

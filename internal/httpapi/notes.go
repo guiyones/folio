@@ -10,23 +10,13 @@ import (
 	"github.com/guiyones/folio/internal/note"
 )
 
-// defaultPage is the page size when the client sends no limit.
-const defaultPage = 100
-
 func (s *server) ListNotes(ctx context.Context, req gen.ListNotesRequestObject) (gen.ListNotesResponseObject, error) {
 	a, found, err := s.ownAccount(ctx, req.Id)
 	if err != nil || !found {
 		return gen.ListNotes404JSONResponse{NotFoundJSONResponse: notFound("conta")}, err
 	}
 
-	after := int64(0)
-	if req.Params.After != nil {
-		after = *req.Params.After
-	}
-	limit := defaultPage
-	if req.Params.Limit != nil {
-		limit = *req.Params.Limit
-	}
+	after, limit := page(req.Params.After, req.Params.Limit)
 
 	notes, err := s.Notes.NotesAfter(ctx, a.ID, after, limit)
 	if err != nil {
@@ -103,6 +93,11 @@ func (s *server) RequestCiencia(ctx context.Context, req gen.RequestCienciaReque
 
 	conflict := func(msg string) gen.RequestCienciaResponseObject {
 		return gen.RequestCiencia409JSONResponse{ConflictJSONResponse: gen.ConflictJSONResponse(errorBody(msg))}
+	}
+	// The Ciência only leaves in a scan: with the scan off it would wait
+	// forever.
+	if !a.ScanEnabled {
+		return conflict(account.ErrScanDisabled.Error()), nil
 	}
 	if err := note.CanRequestCiencia(n, a.AutoCiencia); err != nil {
 		return conflict(err.Error()), nil

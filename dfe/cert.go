@@ -28,10 +28,7 @@ var oidCNPJ = asn1.ObjectIdentifier{2, 16, 76, 1, 3, 3}
 
 var oidSubjectAltName = asn1.ObjectIdentifier{2, 5, 29, 17}
 
-var (
-	cnpjRE       = regexp.MustCompile(`^[0-9]{14}$`)
-	cnSuffixCNPJ = regexp.MustCompile(`:([0-9]{14})$`)
-)
+var cnSuffixCNPJ = regexp.MustCompile(`:([0-9]{14})$`)
 
 // Certificate is an A1 certificate opened from its PFX: what the TLS client
 // presents to SEFAZ, the key that signs XML, and who it belongs to.

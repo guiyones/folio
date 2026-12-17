@@ -39,15 +39,7 @@ func consulta(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("--pfx é obrigatório")
 	}
 
-	data, err := os.ReadFile(*pfxPath)
-	if err != nil {
-		return fmt.Errorf("lendo o certificado: %w", err)
-	}
-	pass, err := pfxPassword()
-	if err != nil {
-		return err
-	}
-	cert, err := dfe.LoadPFX(data, pass)
+	cert, err := loadCert(*pfxPath)
 	if err != nil {
 		return err
 	}

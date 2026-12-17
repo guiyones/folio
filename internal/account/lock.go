@@ -12,8 +12,8 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// Claim picks the next account whose scan is due (not paused, with a
-// certificate, next_scan_at at or before now) and, in the same short
+// Claim picks the next account whose scan is due (not paused, scan
+// enabled, with a certificate, next_scan_at at or before now) and, in the same short
 // transaction, moves its next_scan_at to reserve. The reservation is
 // committed before folio calls SEFAZ, so a crash, a restart or another folio
 // process can never query that CNPJ again before reserve. Accounts locked by
@@ -21,7 +21,7 @@ import (
 func (s *Store) Claim(ctx context.Context, now, reserve time.Time) (a Account, found bool, err error) {
 	const qs = `
 	SELECT ` + columns + ` FROM accounts a
-	WHERE NOT paused AND next_scan_at <= $1
+	WHERE NOT paused AND scan_enabled AND next_scan_at <= $1
 		AND EXISTS (SELECT 1 FROM certificates c WHERE c.account_id = a.id)
 	ORDER BY next_scan_at, id
 	LIMIT 1
@@ -56,11 +56,14 @@ func (s *Store) Claim(ctx context.Context, now, reserve time.Time) (a Account, f
 }
 
 // CanScan says whether the scan may query SEFAZ for a now: the same
-// conditions Claim checks in SQL. It returns ErrPaused, ErrNoCertificate or
-// ErrTooSoon (the account's NextScanAt says when it may run).
+// conditions Claim checks in SQL. It returns ErrPaused, ErrScanDisabled,
+// ErrNoCertificate or ErrTooSoon (the account's NextScanAt says when it may run).
 func (s *Store) CanScan(ctx context.Context, a Account, now time.Time) error {
 	if a.Paused {
 		return ErrPaused
+	}
+	if !a.ScanEnabled {
+		return ErrScanDisabled
 	}
 	if _, err := s.Certificate(ctx, a.ID); err != nil {
 		return err

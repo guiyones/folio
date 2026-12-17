@@ -1,0 +1,18 @@
+{
+  "cnpj": "11222333000181",
+  "name": "Comercial Exemplo Ltda",
+  "fantasy": "Exemplo Casa e Cozinha",
+  "ie": "1234567850",
+  "crt": 1,
+  "address": {
+    "street": "Rua das Acácias",
+    "number": "100",
+    "complement": "",
+    "district": "Centro",
+    "city_code": 4106902,
+    "city_name": "Curitiba",
+    "uf": "PR",
+    "cep": "80010000",
+    "phone": "4130000000"
+  }
+}

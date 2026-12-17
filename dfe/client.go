@@ -9,7 +9,11 @@ import (
 	"time"
 )
 
-// Endpoints are the SEFAZ web service addresses a Client calls.
+// Endpoints are the Ambiente Nacional addresses a Client calls:
+// NFeDistribuicaoDFe and the RecepcaoEvento of the events the recipient
+// sends, such as the Ciência. The services about the emitter's own notes
+// (authorization, status, cancellation, cadastro) go to the SEFAZ of the
+// emitter's state, in Authorizer.
 type Endpoints struct {
 	DistDFe        string
 	RecepcaoEvento string
@@ -40,6 +44,7 @@ type options struct {
 	endpoints *Endpoints
 	roots     *x509.CertPool
 	timeout   time.Duration
+	auth      *Authorizer
 }
 
 // WithEndpoints replaces the default SEFAZ addresses, for tests.
@@ -53,6 +58,12 @@ func WithRootCAs(roots *x509.CertPool) Option {
 	return func(o *options) { o.roots = roots }
 }
 
+// WithAuthorizer sets the addresses of the state authorizer, used by the
+// emission services (status, cadastro, authorization).
+func WithAuthorizer(a Authorizer) Option {
+	return func(o *options) { o.auth = &a }
+}
+
 // WithTimeout replaces DefaultTimeout.
 func WithTimeout(d time.Duration) Option {
 	return func(o *options) { o.timeout = d }
@@ -64,6 +75,7 @@ type Client struct {
 	cert      *Certificate
 	env       Env
 	endpoints Endpoints
+	auth      *Authorizer
 	http      *http.Client
 }
 
@@ -79,6 +91,10 @@ func NewClient(cert *Certificate, env Env, opts ...Option) (*Client, error) {
 	o := options{timeout: DefaultTimeout}
 	for _, opt := range opts {
 		opt(&o)
+	}
+
+	if o.auth != nil && o.auth.Env != env {
+		return nil, fmt.Errorf("o autorizador é de %s e o cliente de %s", envName(o.auth.Env), envName(env))
 	}
 
 	endpoints := DefaultEndpoints(env)
@@ -103,6 +119,7 @@ func NewClient(cert *Certificate, env Env, opts ...Option) (*Client, error) {
 		cert:      cert,
 		env:       env,
 		endpoints: endpoints,
+		auth:      o.auth,
 		http:      &http.Client{Transport: transport, Timeout: o.timeout},
 	}, nil
 }
